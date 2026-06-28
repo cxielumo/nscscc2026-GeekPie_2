@@ -1,9 +1,8 @@
-package projectname
+package nscscc2026
 
 import spinal.core._
 
-// Hardware definition
-case class MyTopLevel() extends Component {
+case class Top() extends Component {
   val io = new Bundle {
     val cond0 = in  Bool()
     val cond1 = in  Bool()
@@ -19,12 +18,4 @@ case class MyTopLevel() extends Component {
 
   io.state := counter
   io.flag := (counter === 0) | io.cond1
-}
-
-object MyTopLevelVerilog extends App {
-  Config.spinal.generateVerilog(MyTopLevel())
-}
-
-object MyTopLevelVhdl extends App {
-  Config.spinal.generateVhdl(MyTopLevel())
 }

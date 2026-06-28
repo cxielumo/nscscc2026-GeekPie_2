@@ -1,48 +1,32 @@
+# General generated files
 *.class
 *.log
 *.bak
 
-# sbt specific
+# sbt / Scala build output
 .cache/
 .history/
 .lib/
-dist/*
-target
+dist/
+target/
 lib_managed/
 src_managed/
 project/boot/
-project/project
+project/project/
 project/plugins/project/
-
-# Scala-IDE specific
 .scala_dependencies
 .worksheet
-.bloop
-
-.idea
-.vscode
-out
-
-# Metals
-.metals
+.bloop/
+.metals/
 project/metals.sbt
 
-# Eclipse
-bin/
-.classpath
-.project
-.settings
-.cache-main
+# IDE metadata
+.vscode/
+.idea/
 
-#User
-/*.vhd
-/*.v
-*.cf
-*.json
-*.vcd
-!tester/src/test/resources/*.vhd
+# generated files
+generated/
 
-
+# Local work directories
 simWorkspace/
 tmp/
-null
