@@ -1,5 +1,5 @@
 ThisBuild / version := "1.0"
-ThisBuild / scalaVersion := "2.13.14"
+ThisBuild / scalaVersion := "2.13.18"
 ThisBuild / organization := "club.geekpie"
 
 val spinalVersion = "1.12.3"
