@@ -30,3 +30,4 @@ generated/
 # Local work directories
 simWorkspace/
 tmp/
+chiplab/
