@@ -1,0 +1,313 @@
+package nscscc2026
+
+import spinal.core._
+
+// 1:1 port of chiplab/IP/myCPU/axi_bridge.v
+case class AxiBridge() extends Component {
+  setDefinitionName("axi_bridge")
+  noIoPrefix()
+
+  val io = new Bundle {
+    val arid    = out Bits (4 bits)
+    val araddr  = out Bits (32 bits)
+    val arlen   = out Bits (8 bits)
+    val arsize  = out Bits (3 bits)
+    val arburst = out Bits (2 bits)
+    val arlock  = out Bits (2 bits)
+    val arcache = out Bits (4 bits)
+    val arprot  = out Bits (3 bits)
+    val arvalid = out Bool()
+    val arready = in Bool()
+
+    val rid    = in Bits (4 bits)
+    val rdata  = in Bits (32 bits)
+    val rresp  = in Bits (2 bits)
+    val rlast  = in Bool()
+    val rvalid = in Bool()
+    val rready = out Bool()
+
+    val awid    = out Bits (4 bits)
+    val awaddr  = out Bits (32 bits)
+    val awlen   = out Bits (8 bits)
+    val awsize  = out Bits (3 bits)
+    val awburst = out Bits (2 bits)
+    val awlock  = out Bits (2 bits)
+    val awcache = out Bits (4 bits)
+    val awprot  = out Bits (3 bits)
+    val awvalid = out Bool()
+    val awready = in Bool()
+
+    val wid    = out Bits (4 bits)
+    val wdata  = out Bits (32 bits)
+    val wstrb  = out Bits (4 bits)
+    val wlast  = out Bool()
+    val wvalid = out Bool()
+    val wready = in Bool()
+
+    val bid    = in Bits (4 bits)
+    val bresp  = in Bits (2 bits)
+    val bvalid = in Bool()
+    val bready = out Bool()
+
+    // cache sign
+    val inst_rd_req    = in Bool()
+    val inst_rd_type   = in Bits (3 bits)
+    val inst_rd_addr   = in Bits (32 bits)
+    val inst_rd_rdy    = out Bool()
+    val inst_ret_valid = out Bool()
+    val inst_ret_last  = out Bool()
+    val inst_ret_data  = out Bits (32 bits)
+    val inst_wr_req    = in Bool()
+    val inst_wr_type   = in Bits (3 bits)
+    val inst_wr_addr   = in Bits (32 bits)
+    val inst_wr_wstrb  = in Bits (4 bits)
+    val inst_wr_data   = in Bits (128 bits)
+    val inst_wr_rdy    = out Bool()
+
+    val data_rd_req    = in Bool()
+    val data_rd_type   = in Bits (3 bits)
+    val data_rd_addr   = in Bits (32 bits)
+    val data_rd_rdy    = out Bool()
+    val data_ret_valid = out Bool()
+    val data_ret_last  = out Bool()
+    val data_ret_data  = out Bits (32 bits)
+    val data_wr_req    = in Bool()
+    val data_wr_type   = in Bits (3 bits)
+    val data_wr_addr   = in Bits (32 bits)
+    val data_wr_wstrb  = in Bits (4 bits)
+    val data_wr_data   = in Bits (128 bits)
+    val data_wr_rdy    = out Bool()
+
+    val write_buffer_empty = out Bool()
+  }
+
+  // output registers (reset only where the Verilog resets them)
+  val arid    = Reg(Bits(4 bits))
+  val araddr  = Reg(Bits(32 bits))
+  val arlen   = Reg(Bits(8 bits))
+  val arsize  = Reg(Bits(3 bits))
+  val arvalid = Reg(Bool()) init (False)
+  val rready  = Reg(Bool()) init (True)
+  val awaddr  = Reg(Bits(32 bits))
+  val awlen   = Reg(Bits(8 bits))
+  val awsize  = Reg(Bits(3 bits))
+  val awvalid = Reg(Bool()) init (False)
+  val wdata   = Reg(Bits(32 bits))
+  val wstrb   = Reg(Bits(4 bits))
+  val wlast   = Reg(Bool()) init (False)
+  val wvalid  = Reg(Bool()) init (False)
+  val bready  = Reg(Bool()) init (False)
+
+  io.arid    := arid
+  io.araddr  := araddr
+  io.arlen   := arlen
+  io.arsize  := arsize
+  io.arvalid := arvalid
+  io.rready  := rready
+  io.awaddr  := awaddr
+  io.awlen   := awlen
+  io.awsize  := awsize
+  io.awvalid := awvalid
+  io.wdata   := wdata
+  io.wstrb   := wstrb
+  io.wlast   := wlast
+  io.wvalid  := wvalid
+  io.bready  := bready
+
+  // fixed signal
+  io.arburst := B(1, 2 bits)
+  io.arlock  := B(0, 2 bits)
+  io.arcache := B(0, 4 bits)
+  io.arprot  := B(0, 3 bits)
+  io.awid    := B(1, 4 bits)
+  io.awburst := B(1, 2 bits)
+  io.awlock  := B(0, 2 bits)
+  io.awcache := B(0, 4 bits)
+  io.awprot  := B(0, 3 bits)
+  io.wid     := B(1, 4 bits)
+
+  io.inst_wr_rdy := True
+
+  // state encodings (literal, as in the Verilog)
+  val read_requst_empty     = B(0, 1 bits)
+  val read_requst_ready     = B(1, 1 bits)
+  val read_respond_empty    = B(0, 1 bits)
+  val read_respond_transfer = B(1, 1 bits)
+  val write_request_empty   = B"3'b000"
+  val write_addr_ready      = B"3'b001"
+  val write_data_ready      = B"3'b010"
+  val write_all_ready       = B"3'b011"
+  val write_data_transform  = B"3'b100"
+  val write_data_wait       = B"3'b101"
+  val write_wait_b          = B"3'b110"
+
+  val read_requst_state  = Reg(Bits(1 bits)) init (read_requst_empty)
+  val read_respond_state = Reg(Bits(1 bits)) init (read_respond_empty)
+  val write_requst_state = Reg(Bits(3 bits)) init (write_request_empty)
+
+  val write_buffer_data = Reg(Bits(128 bits)) init (B(0, 128 bits))
+  val write_buffer_num  = Reg(Bits(3 bits)) init (B(0, 3 bits))
+
+  val write_wait_enable = !(write_requst_state === write_request_empty)
+
+  val rd_requst_state_is_empty = read_requst_state === read_requst_empty
+  val rd_requst_can_receive =
+    rd_requst_state_is_empty && !(write_wait_enable && !(io.bvalid && bready))
+
+  io.write_buffer_empty := (write_buffer_num === B(0, 3 bits)) && !write_wait_enable
+
+  io.data_rd_rdy := rd_requst_can_receive
+  io.inst_rd_rdy := !io.data_rd_req && rd_requst_can_receive
+
+  // read type must be cache line
+  val data_rd_cache_line = io.data_rd_type === B"3'b100"
+  val data_real_rd_size  = Mux(data_rd_cache_line, B"3'b010", io.data_rd_type)
+  val data_real_rd_len   = Mux(data_rd_cache_line, B(3, 8 bits), B(0, 8 bits))
+
+  val inst_rd_cache_line = io.inst_rd_type === B"3'b100"
+  val inst_real_rd_size  = Mux(inst_rd_cache_line, B"3'b010", io.inst_rd_type)
+  val inst_real_rd_len   = Mux(inst_rd_cache_line, B(3, 8 bits), B(0, 8 bits))
+
+  // write size can be special
+  val data_wr_cache_line = io.data_wr_type === B"3'b100"
+  val data_real_wr_size  = Mux(data_wr_cache_line, B"3'b010", io.data_wr_type)
+  val data_real_wr_len   = Mux(data_wr_cache_line, B(3, 8 bits), B(0, 8 bits))
+
+  io.inst_ret_valid := !io.rid(0) && io.rvalid
+  io.inst_ret_last  := !io.rid(0) && io.rlast
+  io.inst_ret_data  := io.rdata // this signal needed buffer???
+  io.data_ret_valid := io.rid(0) && io.rvalid
+  io.data_ret_last  := io.rid(0) && io.rlast
+  io.data_ret_data  := io.rdata
+
+  io.data_wr_rdy := write_requst_state === write_request_empty
+
+  val write_buffer_last = write_buffer_num === B(1, 3 bits)
+
+  // read request state machine
+  switch(read_requst_state) {
+    is(read_requst_empty) {
+      when(io.data_rd_req) {
+        when(write_wait_enable) {
+          when(io.bvalid && bready) { // when wait write back, stop send read request. easiest way.
+            read_requst_state := read_requst_ready
+            arid    := B(1, 4 bits)
+            araddr  := io.data_rd_addr
+            arsize  := data_real_rd_size
+            arlen   := data_real_rd_len
+            arvalid := True
+          }
+        } otherwise {
+          read_requst_state := read_requst_ready
+          arid    := B(1, 4 bits)
+          araddr  := io.data_rd_addr
+          arsize  := data_real_rd_size
+          arlen   := data_real_rd_len
+          arvalid := True
+        }
+      }.elsewhen(io.inst_rd_req) {
+        when(write_wait_enable) {
+          when(io.bvalid && bready) {
+            read_requst_state := read_requst_ready
+            arid    := B(0, 4 bits)
+            araddr  := io.inst_rd_addr
+            arsize  := inst_real_rd_size
+            arlen   := inst_real_rd_len
+            arvalid := True
+          }
+        } otherwise {
+          read_requst_state := read_requst_ready
+          arid    := B(0, 4 bits)
+          araddr  := io.inst_rd_addr
+          arsize  := inst_real_rd_size
+          arlen   := inst_real_rd_len
+          arvalid := True
+        }
+      }
+    }
+    is(read_requst_ready) {
+      when(io.arready && arid(0)) {
+        read_requst_state := read_requst_empty
+        arvalid := False
+      }.elsewhen(io.arready && !arid(0)) {
+        read_requst_state := read_requst_empty
+        arvalid := False
+      }
+    }
+  }
+
+  // read respond state machine
+  switch(read_respond_state) {
+    is(read_respond_empty) {
+      when(io.rvalid && rready) {
+        read_respond_state := read_respond_transfer
+      }
+    }
+    is(read_respond_transfer) {
+      when(io.rlast && io.rvalid) {
+        read_respond_state := read_respond_empty
+      }
+    }
+  }
+
+  // write request state machine
+  switch(write_requst_state) {
+    is(write_request_empty) {
+      when(io.data_wr_req) {
+        write_requst_state := write_data_wait
+        awaddr  := io.data_wr_addr
+        awsize  := data_real_wr_size
+        awlen   := data_real_wr_len
+        awvalid := True
+        wdata   := io.data_wr_data(31 downto 0) // from write 128 bit buffer
+        wstrb   := io.data_wr_wstrb
+
+        write_buffer_data := B(0, 32 bits) ## io.data_wr_data(127 downto 32)
+
+        when(io.data_wr_type === B"3'b100") {
+          write_buffer_num := B"3'b011"
+        } otherwise {
+          write_buffer_num := B(0, 3 bits)
+          wlast := True
+        }
+      }
+    }
+    is(write_data_wait) {
+      when(io.awready) {
+        write_requst_state := write_data_transform
+        awvalid := False
+        wvalid  := True
+      }
+    }
+    is(write_data_transform) {
+      when(io.wready) {
+        when(wlast) {
+          write_requst_state := write_wait_b
+          wvalid := False
+          wlast  := False
+          bready := True
+        } otherwise {
+          when(write_buffer_last) {
+            wlast := True
+          }
+
+          write_requst_state := write_data_transform
+
+          wdata  := write_buffer_data(31 downto 0)
+          wvalid := True
+          write_buffer_data := B(0, 32 bits) ## write_buffer_data(127 downto 32)
+          write_buffer_num  := (write_buffer_num.asUInt - 1).asBits
+        }
+      }
+    }
+    is(write_wait_b) {
+      when(io.bvalid && bready) {
+        write_requst_state := write_request_empty
+        bready := False
+      }
+    }
+    default {
+      write_requst_state := write_request_empty
+    }
+  }
+}

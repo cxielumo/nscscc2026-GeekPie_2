@@ -5,11 +5,12 @@ import spinal.core.sim._
 
 object Config {
   val spinal = SpinalConfig(
-    targetDirectory = "generated",
+    targetDirectory = "chiplab/IP/myCPU",
     defaultConfigForClockDomains = ClockDomainConfig(
       resetActiveLevel = HIGH
     ),
-    onlyStdLogicVectorAtTopLevelIo = false
+    onlyStdLogicVectorAtTopLevelIo = false,
+    oneFilePerComponent = true
   )
 
   val sim = SimConfig.withConfig(spinal).withFstWave
