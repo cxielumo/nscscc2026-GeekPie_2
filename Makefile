@@ -5,10 +5,9 @@ CHIPLAB_HOME = $(CURDIR)/chiplab
 
 .PHONY: chiplab-init compile build clean
 
-chiplab-init: build
+chiplab-init:
 	@git submodule update --init chiplab
-	@rm -rf "$(CHIPLAB_HOME)/IP/myCPU"
-	@ln -sf "$(CURDIR)/generated" "$(CHIPLAB_HOME)/IP/myCPU"
+	$(SBT) "runMain $(APP)"
 
 compile:
 	$(SBT) compile
