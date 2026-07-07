@@ -16,11 +16,14 @@ case class MemStage() extends Component {
     // from es
     val es_to_ms_valid      = in  Bool()
     val es_to_ms_bus        = in  Bits(CpuDefs.ES_TO_MS_BUS_WD bits)
+    val es_slot1_to_ms_bus  = in  Bits(CpuDefs.SLOT1_PIPE_BUS_WD bits)
     // to ws
     val ms_to_ws_valid      = out Bool()
     val ms_to_ws_bus        = out Bits(CpuDefs.MS_TO_WS_BUS_WD bits)
+    val ms_slot1_to_ws_bus  = out Bits(CpuDefs.SLOT1_PIPE_BUS_WD bits)
     // to ds forward path
     val ms_to_ds_forward_bus = out Bits(CpuDefs.MS_TO_DS_FORWARD_BUS bits)
+    val ms_slot1_to_ds_forward_bus = out Bits(CpuDefs.MS_TO_DS_FORWARD_BUS bits)
     val ms_to_ds_valid      = out Bool()
     // div mul
     val div_result          = in  Bits(32 bits)
@@ -81,6 +84,7 @@ case class MemStage() extends Component {
   // ---------------------------------------------------------------- registers
   val ms_valid         = Reg(Bool()) init False
   val es_to_ms_bus_r   = Reg(Bits(CpuDefs.ES_TO_MS_BUS_WD bits))
+  val ms_slot1_bus_r   = Reg(Bits(CpuDefs.SLOT1_PIPE_BUS_WD bits)) init 0
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
   val tmp_data_index   = Reg(Bits(8 bits))
@@ -132,6 +136,11 @@ case class MemStage() extends Component {
   val ms_dest           = r(68 downto 64)       // 5 bits
   val ms_exe_result     = r(63 downto 32)       // 32 bits
   val ms_pc             = r(31 downto 0)        // 32 bits
+
+  val ms_slot1_valid  = ms_slot1_bus_r(102)
+  val ms_slot1_gr_we  = ms_slot1_bus_r(101)
+  val ms_slot1_dest   = ms_slot1_bus_r(100 downto 96)
+  val ms_slot1_result = ms_slot1_bus_r(95 downto 64)
 
   // ---------------------------------------------------------- combinational
   val access_mem = ms_store_op || ms_load_op
@@ -278,15 +287,22 @@ case class MemStage() extends Component {
                              ms_dest        ##  // 36:32
                              ms_final_result    // 31:0
 
+  val ms_slot1_dest_zero = ms_slot1_dest === B"5'b00000"
+  val ms_slot1_forward_enable = ms_slot1_gr_we && !ms_slot1_dest_zero && ms_slot1_valid && ms_valid
+  io.ms_slot1_to_ds_forward_bus := False ## ms_slot1_forward_enable ## ms_slot1_dest ## ms_slot1_result
+  io.ms_slot1_to_ws_bus := ms_slot1_bus_r
+
   // -------------------------------------------------------------- registers
   when(flush_sign) {
     ms_valid := False
+    ms_slot1_bus_r := B(0, CpuDefs.SLOT1_PIPE_BUS_WD bits)
   } elsewhen (ms_allowin) {
     ms_valid := io.es_to_ms_valid
   }
 
   when(io.es_to_ms_valid && ms_allowin) {
     es_to_ms_bus_r := io.es_to_ms_bus
+    ms_slot1_bus_r := io.es_slot1_to_ms_bus
   }
 
   when((ms_ready_go && io.ws_allowin) || flush_sign) {

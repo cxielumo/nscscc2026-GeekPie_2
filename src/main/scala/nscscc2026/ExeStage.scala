@@ -16,12 +16,36 @@ case class ExeStage() extends Component {
     // from ds
     val ds_to_es_valid       = in  Bool()
     val ds_to_es_bus         = in  Bits(CpuDefs.DS_TO_ES_BUS_WD bits)
+    val ds_slot1_valid       = in  Bool()
+    val ds_slot1_alu_op      = in  Bits(14 bits)
+    val ds_slot1_src1        = in  Bits(32 bits)
+    val ds_slot1_src2        = in  Bits(32 bits)
+    val ds_slot1_gr_we       = in  Bool()
+    val ds_slot1_dest        = in  Bits(5 bits)
+    val ds_slot1_inst        = in  Bits(32 bits)
+    val ds_slot1_pc          = in  Bits(32 bits)
     // to ms
     val es_to_ms_valid       = out Bool()
     val es_to_ms_bus         = out Bits(CpuDefs.ES_TO_MS_BUS_WD bits)
+    val es_slot1_to_ms_bus   = out Bits(CpuDefs.SLOT1_PIPE_BUS_WD bits)
     // to ds forward path
     val es_to_ds_forward_bus = out Bits(CpuDefs.ES_TO_DS_FORWARD_BUS bits)
+    val es_slot1_to_ds_forward_bus = out Bits(CpuDefs.ES_TO_DS_FORWARD_BUS bits)
     val es_to_ds_valid       = out Bool()
+    // to if / btb
+    val br_bus               = out Bits(CpuDefs.BR_BUS_WD bits)
+    val btb_operate_en       = out Bool()
+    val btb_pop_ras          = out Bool()
+    val btb_push_ras         = out Bool()
+    val btb_add_entry        = out Bool()
+    val btb_delete_entry     = out Bool()
+    val btb_pre_error        = out Bool()
+    val btb_pre_right        = out Bool()
+    val btb_target_error     = out Bool()
+    val btb_right_orien      = out Bool()
+    val btb_right_target     = out Bits(32 bits)
+    val btb_operate_pc       = out Bits(32 bits)
+    val btb_operate_index    = out Bits(CpuDefs.BTB_INDEX_WD bits)
     // div_mul
     val es_div_enable        = out Bool()
     val es_mul_div_sign      = out Bool()
@@ -66,10 +90,23 @@ case class ExeStage() extends Component {
   // ---------------------------------------------------------------- registers
   val es_valid       = Reg(Bool()) init False
   val ds_to_es_bus_r = Reg(Bits(CpuDefs.DS_TO_ES_BUS_WD bits))
+  val es_slot1_valid = Reg(Bool()) init False
+  val es_slot1_alu_op = Reg(Bits(14 bits)) init 0
+  val es_slot1_src1   = Reg(Bits(32 bits)) init 0
+  val es_slot1_src2   = Reg(Bits(32 bits)) init 0
+  val es_slot1_gr_we  = Reg(Bool()) init False
+  val es_slot1_dest   = Reg(Bits(5 bits)) init 0
+  val es_slot1_inst   = Reg(Bits(32 bits)) init 0
+  val es_slot1_pc     = Reg(Bits(32 bits)) init 0
 
   val r = ds_to_es_bus_r
 
   // ------------------------------------------------ unpack ds_to_es_bus_r
+  val es_btb_target     = r(399 downto 368)
+  val es_btb_index      = r(367 downto 361)
+  val es_btb_taken      = r(360)
+  val es_btb_en         = r(359)
+  val es_bru_op         = r(358 downto 350)
   val es_csr_rstat_en   = r(349)                // 349:349  difftest
   val es_inst_st_en     = r(348 downto 341)     // 348:341  difftest
   val es_inst_ld_en     = r(340 downto 333)     // 340:333  difftest
@@ -117,7 +154,6 @@ case class ExeStage() extends Component {
   val es_pc             = r(31 downto 0)        // 32 bits
 
   // ---------------------------------------------------------- combinational
-  val access_mem    = es_load_op || es_store_op
   val es_flush_sign = io.excp_flush || io.ertn_flush || io.refetch_flush || io.icacop_flush || io.idle_flush
 
   // alu source select
@@ -136,6 +172,18 @@ case class ExeStage() extends Component {
   u_alu.io.alu_src2 := es_alu_src2
   val es_alu_result = u_alu.io.alu_result
 
+  val u_flu = Flu()
+  u_flu.io.flu_op   := B(0, 2 bits) ## es_alu_op
+  u_flu.io.flu_src1 := es_alu_src1
+  u_flu.io.flu_src2 := es_alu_src2
+  val es_flu_result = u_flu.io.flu_result
+
+  val u_alu_slot1 = Alu()
+  u_alu_slot1.io.alu_op   := es_slot1_alu_op
+  u_alu_slot1.io.alu_src1 := es_slot1_src1
+  u_alu_slot1.io.alu_src2 := es_slot1_src2
+  val es_slot1_result = u_alu_slot1.io.alu_result
+
   val es_csr_data_w = es_csr_data // alias for readability
 
   val exe_result = Mux(es_res_from_csr, es_csr_data, es_alu_result)
@@ -149,21 +197,26 @@ case class ExeStage() extends Component {
   val csr_mask_result = (es_rj_value & es_rkd_value) | (~es_rj_value & es_csr_data)
   val es_csr_result   = Mux(es_csr_mask, csr_mask_result, es_rkd_value)
 
-  val pv_addr  = es_alu_result
-  val error_va = pv_addr
+  val u_agu = Agu()
+  u_agu.io.addr_src1  := es_alu_src1
+  u_agu.io.addr_src2  := es_alu_src2
+  u_agu.io.store_data := es_rkd_value
+  u_agu.io.mem_size   := es_mem_size
+  u_agu.io.load_op    := es_load_op
+  u_agu.io.store_op   := es_store_op
+  u_agu.io.tlbsrch    := es_tlbsrch
+  u_agu.io.csr_vppn   := io.csr_vppn
 
   // exception
-  val excp_ale = access_mem & ((es_mem_size(0) & False) |
-                               (es_mem_size(1) & es_alu_result(0)) |
-                               ((es_mem_size.asUInt === 0) & (es_alu_result(0) | es_alu_result(1))))
-  val excp     = es_excp || excp_ale
-  val excp_num = excp_ale ## es_excp_num          // 10 bits
-
-  val sram_addr_low2bit = es_alu_result(1) ## es_alu_result(0)   // {bit1,bit0}
-  val low2u             = sram_addr_low2bit.asUInt
+  val access_mem = u_agu.io.access_mem
+  val error_va   = u_agu.io.error_va
+  val excp_ale   = u_agu.io.excp_ale
+  val excp       = es_excp || excp_ale
+  val excp_num   = excp_ale ## es_excp_num          // 10 bits
 
   // dcache request enable
   val dcache_req_or_inst_en = es_valid && !excp && io.ms_allowin && !es_flush_sign && !io.ms_flush
+  u_agu.io.req_en := dcache_req_or_inst_en
 
   // cache ins
   val cacop_op      = es_dest
@@ -188,31 +241,22 @@ case class ExeStage() extends Component {
   val es_allowin     = !es_valid || es_ready_go && io.ms_allowin
   val es_to_ms_valid = es_valid && es_ready_go
 
-  // store data / write strobe / size
-  val es_stb_wen = (low2u === 3).asBits ## (low2u === 2).asBits ## (low2u === 1).asBits ## (low2u === 0).asBits
-  val es_sth_wen = (low2u === 2).asBits ## (low2u === 2).asBits ## (low2u === 0).asBits ## (low2u === 0).asBits
-
-  val es_stb_cont = Mux(es_stb_wen(3), es_rkd_value(7 downto 0), B(0, 8 bits)) ##
-                    Mux(es_stb_wen(2), es_rkd_value(7 downto 0), B(0, 8 bits)) ##
-                    Mux(es_stb_wen(1), es_rkd_value(7 downto 0), B(0, 8 bits)) ##
-                    Mux(es_stb_wen(0), es_rkd_value(7 downto 0), B(0, 8 bits))
-
-  val es_sth_cont = Mux(es_sth_wen(3), es_rkd_value(15 downto 0), B(0, 16 bits)) ##
-                    Mux(es_sth_wen(0), es_rkd_value(15 downto 0), B(0, 16 bits))
-
-  // {wr_byte_en, data_size} : 7-bit combined result
-  val wr_byte_data_size = Mux(es_mem_size(0), es_stb_wen ## B"3'b000", B(0, 7 bits)) |
-                          Mux(es_mem_size(1), es_sth_wen ## B"3'b001", B(0, 7 bits)) |
-                          Mux(es_mem_size.asUInt === 0, B"4'b1111" ## B"3'b010", B(0, 7 bits))
-  val wr_byte_en = wr_byte_data_size(6 downto 3)
-
-  val data_wdata = Mux(es_mem_size(0), es_stb_cont, B(0, 32 bits)) |
-                   Mux(es_mem_size(1), es_sth_cont, B(0, 32 bits)) |
-                   Mux(es_mem_size.asUInt === 0, es_rkd_value, B(0, 32 bits))
+  val u_bru = Bru()
+  u_bru.io.valid       := es_to_ms_valid && io.ms_allowin && !excp
+  u_bru.io.op          := es_bru_op
+  u_bru.io.pc          := es_pc
+  u_bru.io.imm         := es_imm
+  u_bru.io.rj_value    := es_rj_value
+  u_bru.io.rkd_value   := es_rkd_value
+  u_bru.io.pred_en     := es_btb_en
+  u_bru.io.pred_taken  := es_btb_taken
+  u_bru.io.pred_target := es_btb_target
+  u_bru.io.pred_index  := es_btb_index
 
   // data cache signals
-  val data_valid = access_mem && dcache_req_or_inst_en
-  val data_addr  = Mux(es_tlbsrch, io.csr_vppn ## B(0, 13 bits), pv_addr)
+  val data_valid = u_agu.io.data_valid
+  val data_addr  = u_agu.io.addr
+  val data_wdata = u_agu.io.data_wdata
 
   // invtlb fields
   val es_invtlb_asid = es_rj_value(9 downto 0)     // 10 bits
@@ -232,10 +276,10 @@ case class ExeStage() extends Component {
                      es_idle          ##  // 182:182
                      es_cacop         ##  // 181:181
                      preld_inst       ##  // 180:180
-                     es_br_pre_error  ##  // 179:179
-                     es_br_pre        ##  // 178:178
+                     u_bru.io.flush   ##  // 179:179
+                     u_bru.io.br_inst ##  // 178:178
                      es_icache_miss   ##  // 177:177
-                     es_br_inst       ##  // 176:176
+                     u_bru.io.br_inst ##  // 176:176
                      icacop_op_en     ##  // 175:175
                      es_mem_sign_exted##  // 174:174
                      es_invtlb_vpn    ##  // 173:155
@@ -269,15 +313,29 @@ case class ExeStage() extends Component {
                              es_dest        ##  // 36:32
                              exe_result         // 31:0
 
+  val slot1_dest_zero = es_slot1_dest === B"5'b00000"
+  val slot1_forward_enable = es_slot1_gr_we && !slot1_dest_zero && es_slot1_valid && es_valid
+  io.es_slot1_to_ds_forward_bus := False ## slot1_forward_enable ## es_slot1_dest ## es_slot1_result
+  io.es_slot1_to_ms_bus := es_slot1_valid ## es_slot1_gr_we ## es_slot1_dest ## es_slot1_result ## es_slot1_inst ## es_slot1_pc
+
   // -------------------------------------------------------------- registers
   when(es_flush_sign) {
     es_valid := False
+    es_slot1_valid := False
   } elsewhen (es_allowin) {
     es_valid := io.ds_to_es_valid
+    es_slot1_valid := io.ds_to_es_valid && io.ds_slot1_valid
   }
 
   when(io.ds_to_es_valid && es_allowin) {
     ds_to_es_bus_r := io.ds_to_es_bus
+    es_slot1_alu_op := io.ds_slot1_alu_op
+    es_slot1_src1   := io.ds_slot1_src1
+    es_slot1_src2   := io.ds_slot1_src2
+    es_slot1_gr_we  := io.ds_slot1_gr_we
+    es_slot1_dest   := io.ds_slot1_dest
+    es_slot1_inst   := io.ds_slot1_inst
+    es_slot1_pc     := io.ds_slot1_pc
   }
 
   // ------------------------------------------------------------ io outputs
@@ -296,10 +354,23 @@ case class ExeStage() extends Component {
   io.preld_en        := preld_en
   io.data_valid      := data_valid
   io.data_op         := es_store_op && !es_cacop && !es_preld
-  io.data_size       := wr_byte_data_size(2 downto 0)
-  io.data_wstrb      := wr_byte_en
-  io.data_wdata      := data_wdata
+  io.data_size       := u_agu.io.data_size
+  io.data_wstrb      := u_agu.io.data_wstrb
+  io.data_wdata      := u_agu.io.data_wdata
   io.data_addr       := data_addr
   io.data_fetch      := (data_valid || dcacop_inst || preld_en) && io.data_addr_ok ||
                         ((icacop_inst || es_tlbsrch) && es_ready_go && io.ms_allowin)
+  io.br_bus              := u_bru.io.flush ## u_bru.io.flush_target
+  io.btb_operate_en      := u_bru.io.btb_operate_en
+  io.btb_operate_pc      := u_bru.io.btb_operate_pc
+  io.btb_operate_index   := u_bru.io.btb_operate_index
+  io.btb_pop_ras         := u_bru.io.btb_pop_ras
+  io.btb_push_ras        := u_bru.io.btb_push_ras
+  io.btb_add_entry       := u_bru.io.btb_add_entry
+  io.btb_delete_entry    := u_bru.io.btb_delete_entry
+  io.btb_pre_error       := u_bru.io.btb_pre_error
+  io.btb_pre_right       := u_bru.io.btb_pre_right
+  io.btb_target_error    := u_bru.io.btb_target_error
+  io.btb_right_orien     := u_bru.io.btb_right_orien
+  io.btb_right_target    := u_bru.io.btb_right_target
 }

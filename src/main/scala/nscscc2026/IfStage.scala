@@ -40,6 +40,8 @@ case class IfStage() extends Component {
     val inst_data_ok        = in  Bool ()
     val icache_miss         = in  Bool ()
     val inst_rdata          = in  Bits (32 bits)
+    val inst_rdata_next     = in  Bits (32 bits)
+    val inst_rdata_next_valid = in  Bool ()
     val inst_uncache_en     = out Bool ()
     val tlb_excp_cancel_req = out Bool ()
     // from csr
@@ -56,7 +58,7 @@ case class IfStage() extends Component {
     val btb_ret_pc          = in  Bits (32 bits)
     val btb_taken           = in  Bool ()
     val btb_en              = in  Bool ()
-    val btb_index           = in  Bits (5 bits)
+    val btb_index           = in  Bits (CpuDefs.BTB_INDEX_WD bits)
     // to addr trans
     val inst_addr           = out Bits (32 bits)
     val inst_addr_trans_en  = out Bool ()
@@ -94,10 +96,12 @@ case class IfStage() extends Component {
   val br_target_inst_req_buffer = Reg(Bits(32 bits))                    // no reset
   val br_target_inst_req_state  = Reg(Bits(3 bits)) init (br_target_inst_req_empty)
 
-  val btb_lock_buffer       = Reg(Bits(38 bits))                        // no reset
+  val btb_lock_buffer       = Reg(Bits(40 bits))                        // no reset
   val btb_lock_en           = Reg(Bool()) init (False)
 
   val inst_rd_buff          = Reg(Bits(32 bits))                        // no reset
+  val inst_rd_next_buff     = Reg(Bits(32 bits))                        // no reset
+  val inst_rd_next_buff_valid = Reg(Bool()) init (False)
   val inst_buff_enable      = Reg(Bool()) init (False)
 
   val fs_valid              = Reg(Bool()) init (False)
@@ -112,12 +116,86 @@ case class IfStage() extends Component {
   val btb_pre_error_flush        = io.br_bus(32)
   val btb_pre_error_flush_target = io.br_bus(31 downto 0)
 
-  val flush_sign = io.ertn_flush || io.excp_flush || io.refetch_flush || io.icacop_flush || io.idle_flush
+  val pipe_flush_sign = io.ertn_flush || io.excp_flush || io.refetch_flush || io.icacop_flush || io.idle_flush
+  val flush_sign = pipe_flush_sign || btb_pre_error_flush
 
   val flush_inst_delay   = flush_sign && !io.inst_addr_ok || io.idle_flush
   val flush_inst_go_dirt = flush_sign && io.inst_addr_ok && !io.idle_flush
 
-  val seq_pc = (fs_pc.asUInt + 4).asBits
+  val fs_inst = Mux(inst_buff_enable, inst_rd_buff, io.inst_rdata)
+  val fs_inst_next = Mux(inst_buff_enable, inst_rd_next_buff, io.inst_rdata_next)
+  val fs_inst_next_valid = Mux(inst_buff_enable, inst_rd_next_buff_valid, io.inst_rdata_next_valid)
+
+  def isSimpleAlu(inst: Bits): Bool = {
+    val op_31_26 = inst(31 downto 26)
+    val op_25_22 = inst(25 downto 22)
+    val op_21_20 = inst(21 downto 20)
+    val op_19_15 = inst(19 downto 15)
+    val op_31_26_d = Tools.decode(op_31_26)
+    val op_25_22_d = Tools.decode(op_25_22)
+    val op_21_20_d = Tools.decode(op_21_20)
+    val op_19_15_d = Tools.decode(op_19_15)
+
+    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
+      (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
+       op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
+       op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
+       op_19_15_d(0x10))) |
+    (op_31_26_d(0x00) & op_25_22_d(0x1) & op_21_20_d(0x0) &
+      (op_19_15_d(0x01) | op_19_15_d(0x09) | op_19_15_d(0x11))) |
+    (op_31_26_d(0x00) & (op_25_22_d(0x8) | op_25_22_d(0x9) | op_25_22_d(0xa) |
+      op_25_22_d(0xd) | op_25_22_d(0xe) | op_25_22_d(0xf))) |
+    ((op_31_26_d(0x05) | op_31_26_d(0x06) | op_31_26_d(0x07)) & !inst(25))
+  }
+
+  def needRj(inst: Bits): Bool = {
+    val op_31_26 = inst(31 downto 26)
+    val op_25_22 = inst(25 downto 22)
+    val op_21_20 = inst(21 downto 20)
+    val op_19_15 = inst(19 downto 15)
+    val op_31_26_d = Tools.decode(op_31_26)
+    val op_25_22_d = Tools.decode(op_25_22)
+    val op_21_20_d = Tools.decode(op_21_20)
+    val op_19_15_d = Tools.decode(op_19_15)
+
+    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
+      (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
+       op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
+       op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
+       op_19_15_d(0x10))) |
+    (op_31_26_d(0x00) & (op_25_22_d(0x8) | op_25_22_d(0x9) | op_25_22_d(0xa) |
+      op_25_22_d(0xd) | op_25_22_d(0xe) | op_25_22_d(0xf))) |
+    (op_31_26_d(0x00) & op_25_22_d(0x1) & op_21_20_d(0x0) &
+      (op_19_15_d(0x01) | op_19_15_d(0x09) | op_19_15_d(0x11)))
+  }
+
+  def needRk(inst: Bits): Bool = {
+    val op_31_26 = inst(31 downto 26)
+    val op_25_22 = inst(25 downto 22)
+    val op_21_20 = inst(21 downto 20)
+    val op_19_15 = inst(19 downto 15)
+    val op_31_26_d = Tools.decode(op_31_26)
+    val op_25_22_d = Tools.decode(op_25_22)
+    val op_21_20_d = Tools.decode(op_21_20)
+    val op_19_15_d = Tools.decode(op_19_15)
+
+    op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
+      (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
+       op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
+       op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
+       op_19_15_d(0x10))
+  }
+
+  val pairDest0 = fs_inst(4 downto 0)
+  val pairRj1   = fs_inst_next(9 downto 5)
+  val pairRk1   = fs_inst_next(14 downto 10)
+  val fs_static_pair_valid = fs_inst_next_valid &&
+                             isSimpleAlu(fs_inst) &&
+                             isSimpleAlu(fs_inst_next) &&
+                             (pairDest0 =/= B(0, 5 bits)) &&
+                             !(needRj(fs_inst_next) && (pairRj1 === pairDest0)) &&
+                             !(needRk(fs_inst_next) && (pairRk1 === pairDest0)) &&
+                             (fs_inst_next(4 downto 0) =/= pairDest0)
 
   // uncache / addr-trans mode judgement
   val da_mode = io.csr_da && !io.csr_pg
@@ -144,12 +222,14 @@ case class IfStage() extends Component {
   val excp_num = fs_excp_ppi ## fs_excp_pif ## fs_excp_tlbr ## fs_excp_num
 
   // btb lock read-back
-  val fetch_btb_target = (io.btb_taken && io.btb_en) || (btb_lock_en && btb_lock_buffer(37))
+  val fetch_btb_target = (io.btb_taken && io.btb_en) || (btb_lock_en && btb_lock_buffer(39))
 
   val btb_ret_pc_t = Mux(btb_lock_en, btb_lock_buffer(31 downto 0), B(0, 32 bits)) | io.btb_ret_pc
-  val btb_index_t  = Mux(btb_lock_en, btb_lock_buffer(36 downto 32), B(0, 5 bits)) | io.btb_index
-  val btb_taken_t  = btb_lock_en && btb_lock_buffer(37) || io.btb_taken
+  val btb_index_t  = Mux(btb_lock_en, btb_lock_buffer(38 downto 32), B(0, CpuDefs.BTB_INDEX_WD bits)) | io.btb_index
+  val btb_taken_t  = btb_lock_en && btb_lock_buffer(39) || io.btb_taken
   val btb_en_t     = btb_lock_en || io.btb_en
+  val fs_pair_seq_valid = fs_static_pair_valid && !btb_en_t
+  val seq_pc = (fs_pc.asUInt + Mux(fs_pair_seq_valid, U(8, 32 bits), U(4, 32 bits))).asBits
 
   // exception / flush entries
   val excp_entry = Mux(io.excp_tlbrefill, io.csr_tlbrentry, B(0, 32 bits)) |
@@ -168,8 +248,8 @@ case class IfStage() extends Component {
   val nextpc = Mux(flush_inst_req_state === flush_inst_req_full, flush_inst_req_buffer,
                Mux(io.excp_flush, excp_entry,
                Mux(io.ertn_flush || io.refetch_flush || io.icacop_flush || io.idle_flush, inst_flush_pc,
+               Mux(btb_pre_error_flush, btb_pre_error_flush_target,
                Mux(br_target_inst_req_state === br_target_inst_req_wait_br_target, br_target_inst_req_buffer,
-               Mux(btb_pre_error_flush && fs_valid, btb_pre_error_flush_target,
                Mux(fetch_btb_target, btb_ret_pc_t, seq_pc))))))
 
   // pre-IF exceptions
@@ -191,8 +271,6 @@ case class IfStage() extends Component {
 
   val fs_to_ds_valid = fs_valid && fs_ready_go
 
-  val fs_inst = Mux(inst_buff_enable, inst_rd_buff, io.inst_rdata)
-
   val inst_uncache_en = (da_mode && (io.csr_datf === B(0, 2 bits)))               ||
                         (dmw0_en && (io.csr_dmw0(5 downto 4) === B(0, 2 bits)))   ||
                         (dmw1_en && (io.csr_dmw1(5 downto 4) === B(0, 2 bits)))   ||
@@ -204,8 +282,14 @@ case class IfStage() extends Component {
   //---------------------------------------------------------------------------
   // outputs
   //---------------------------------------------------------------------------
-  io.fs_to_ds_bus := btb_ret_pc_t ## btb_index_t ## btb_taken_t ## btb_en_t ##
-                     io.icache_miss ## excp ## excp_num ## fs_inst ## fs_pc // 108:0
+  val fs_to_ds_slot0_bus = btb_ret_pc_t ## btb_index_t ## btb_taken_t ## btb_en_t ##
+                           io.icache_miss ## excp ## excp_num ## fs_inst ## fs_pc // 110:0
+  val fs_to_ds_slot1_valid = fs_pair_seq_valid && !excp
+  val fs_to_ds_slot1_bus   = btb_ret_pc_t ## btb_index_t ## False ## False ##
+                             io.icache_miss ## False ## B(0, 4 bits) ## fs_inst_next ##
+                             (fs_pc.asUInt + U(4, 32 bits)).asBits
+
+  io.fs_to_ds_bus := fs_to_ds_slot1_valid ## fs_to_ds_slot1_bus ## fs_to_ds_slot0_bus
 
   io.fs_to_ds_valid      := fs_to_ds_valid
   io.inst_valid          := inst_valid
@@ -297,9 +381,12 @@ case class IfStage() extends Component {
   //---------------------------------------------------------------------------
   when((fs_ready_go && io.ds_allowin) || flush_sign) {
     inst_buff_enable := False
+    inst_rd_next_buff_valid := False
   } .elsewhen(io.inst_data_ok && !io.ds_allowin) {
-    inst_rd_buff     := io.inst_rdata
-    inst_buff_enable := True
+    inst_rd_buff             := io.inst_rdata
+    inst_rd_next_buff        := io.inst_rdata_next
+    inst_rd_next_buff_valid  := io.inst_rdata_next_valid
+    inst_buff_enable         := True
   }
 
   //---------------------------------------------------------------------------

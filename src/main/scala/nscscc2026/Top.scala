@@ -64,6 +64,11 @@ case class Top() extends Component {
     val debug0_wb_rf_wnum  = out Bits(5 bits)
     val debug0_wb_rf_wdata = out Bits(32 bits)
     val debug0_wb_inst     = out Bits(32 bits)
+    val debug1_wb_pc       = out Bits(32 bits)
+    val debug1_wb_rf_wen   = out Bits(4 bits)
+    val debug1_wb_rf_wnum  = out Bits(5 bits)
+    val debug1_wb_rf_wdata = out Bits(32 bits)
+    val debug1_wb_inst     = out Bits(32 bits)
   }
 
   // mycpu_top.v: reg reset; always @(posedge aclk) reset <= ~aresetn;
@@ -102,7 +107,7 @@ case class Top() extends Component {
 
     // ------------------------------------------------------------------ IF
     if_stage.io.ds_allowin      := id_stage.io.ds_allowin
-    if_stage.io.br_bus          := id_stage.io.br_bus
+    if_stage.io.br_bus          := exe_stage.io.br_bus
     if_stage.io.excp_flush      := wb_stage.io.excp_flush
     if_stage.io.ertn_flush      := wb_stage.io.ertn_flush
     if_stage.io.refetch_flush   := wb_stage.io.refetch_flush
@@ -118,6 +123,8 @@ case class Top() extends Component {
     if_stage.io.inst_data_ok    := icache.io.data_ok
     if_stage.io.icache_miss     := icache.io.cache_miss
     if_stage.io.inst_rdata      := icache.io.rdata
+    if_stage.io.inst_rdata_next := icache.io.rdata_next
+    if_stage.io.inst_rdata_next_valid := icache.io.rdata_next_valid
     if_stage.io.csr_pg          := u_csr.io.pg_out
     if_stage.io.csr_da          := u_csr.io.da_out
     if_stage.io.csr_dmw0        := u_csr.io.dmw0_out
@@ -137,10 +144,13 @@ case class Top() extends Component {
 
     // ------------------------------------------------------------------ ID
     id_stage.io.es_allowin           := exe_stage.io.es_allowin
+    id_stage.io.br_flush             := exe_stage.io.br_bus(32)
     id_stage.io.fs_to_ds_valid       := if_stage.io.fs_to_ds_valid
     id_stage.io.fs_to_ds_bus         := if_stage.io.fs_to_ds_bus
     id_stage.io.es_to_ds_forward_bus := exe_stage.io.es_to_ds_forward_bus
     id_stage.io.ms_to_ds_forward_bus := mem_stage.io.ms_to_ds_forward_bus
+    id_stage.io.es_slot1_to_ds_forward_bus := exe_stage.io.es_slot1_to_ds_forward_bus
+    id_stage.io.ms_slot1_to_ds_forward_bus := mem_stage.io.ms_slot1_to_ds_forward_bus
     id_stage.io.excp_flush           := wb_stage.io.excp_flush
     id_stage.io.ertn_flush           := wb_stage.io.ertn_flush
     id_stage.io.refetch_flush        := wb_stage.io.refetch_flush
@@ -163,11 +173,20 @@ case class Top() extends Component {
     id_stage.io.infor_flag           := io.infor_flag
     id_stage.io.reg_num              := io.reg_num
     id_stage.io.ws_to_rf_bus         := wb_stage.io.ws_to_rf_bus
+    id_stage.io.ws_to_rf_bus2        := wb_stage.io.ws_to_rf_bus2
 
     // ------------------------------------------------------------------ EX
     exe_stage.io.ms_allowin     := mem_stage.io.ms_allowin
     exe_stage.io.ds_to_es_valid := id_stage.io.ds_to_es_valid
     exe_stage.io.ds_to_es_bus   := id_stage.io.ds_to_es_bus
+    exe_stage.io.ds_slot1_valid := id_stage.io.ds_slot1_issue_valid
+    exe_stage.io.ds_slot1_alu_op := id_stage.io.ds_slot1_alu_op
+    exe_stage.io.ds_slot1_src1   := id_stage.io.ds_slot1_src1
+    exe_stage.io.ds_slot1_src2   := id_stage.io.ds_slot1_src2
+    exe_stage.io.ds_slot1_gr_we  := id_stage.io.ds_slot1_gr_we
+    exe_stage.io.ds_slot1_dest   := id_stage.io.ds_slot1_dest
+    exe_stage.io.ds_slot1_inst   := id_stage.io.ds_slot1_inst
+    exe_stage.io.ds_slot1_pc     := id_stage.io.ds_slot1_pc
     exe_stage.io.div_complete   := u_div.io.complete
     exe_stage.io.excp_flush     := wb_stage.io.excp_flush
     exe_stage.io.ertn_flush     := wb_stage.io.ertn_flush
@@ -193,6 +212,7 @@ case class Top() extends Component {
     mem_stage.io.ws_allowin          := wb_stage.io.ws_allowin
     mem_stage.io.es_to_ms_valid      := exe_stage.io.es_to_ms_valid
     mem_stage.io.es_to_ms_bus        := exe_stage.io.es_to_ms_bus
+    mem_stage.io.es_slot1_to_ms_bus  := exe_stage.io.es_slot1_to_ms_bus
     mem_stage.io.div_result          := u_div.io.s
     mem_stage.io.mod_result          := u_div.io.r
     mem_stage.io.mul_result          := u_mul.io.result
@@ -226,6 +246,7 @@ case class Top() extends Component {
     // ------------------------------------------------------------------ WB
     wb_stage.io.ms_to_ws_valid    := mem_stage.io.ms_to_ws_valid
     wb_stage.io.ms_to_ws_bus      := mem_stage.io.ms_to_ws_bus
+    wb_stage.io.ms_slot1_to_ws_bus := mem_stage.io.ms_slot1_to_ws_bus
     wb_stage.io.debug_break_point := io.break_point
 
     // ----------------------------------------------------------------- CSR
@@ -334,18 +355,18 @@ case class Top() extends Component {
     // ----------------------------------------------------------------- btb
     btb.io.fetch_pc      := if_stage.io.fetch_pc
     btb.io.fetch_en      := if_stage.io.fetch_en
-    btb.io.operate_en    := id_stage.io.btb_operate_en
-    btb.io.operate_pc    := id_stage.io.btb_operate_pc
-    btb.io.operate_index := id_stage.io.btb_operate_index
-    btb.io.pop_ras       := id_stage.io.btb_pop_ras
-    btb.io.push_ras      := id_stage.io.btb_push_ras
-    btb.io.add_entry     := id_stage.io.btb_add_entry
-    btb.io.delete_entry  := id_stage.io.btb_delete_entry
-    btb.io.pre_error     := id_stage.io.btb_pre_error
-    btb.io.pre_right     := id_stage.io.btb_pre_right
-    btb.io.target_error  := id_stage.io.btb_target_error
-    btb.io.right_orien   := id_stage.io.btb_right_orien
-    btb.io.right_target  := id_stage.io.btb_right_target
+    btb.io.operate_en    := exe_stage.io.btb_operate_en
+    btb.io.operate_pc    := exe_stage.io.btb_operate_pc
+    btb.io.operate_index := exe_stage.io.btb_operate_index
+    btb.io.pop_ras       := exe_stage.io.btb_pop_ras
+    btb.io.push_ras      := exe_stage.io.btb_push_ras
+    btb.io.add_entry     := exe_stage.io.btb_add_entry
+    btb.io.delete_entry  := exe_stage.io.btb_delete_entry
+    btb.io.pre_error     := exe_stage.io.btb_pre_error
+    btb.io.pre_right     := exe_stage.io.btb_pre_right
+    btb.io.target_error  := exe_stage.io.btb_target_error
+    btb.io.right_orien   := exe_stage.io.btb_right_orien
+    btb.io.right_target  := exe_stage.io.btb_right_target
 
     // ---------------------------------------------------------- axi bridge
     axi_bridge.io.arready := io.arready
@@ -379,6 +400,7 @@ case class Top() extends Component {
 
     // -------------------------------------------------------- perf counter
     perf_counter.io.commit_inst  := wb_stage.io.real_valid
+    perf_counter.io.commit_inst2 := wb_stage.io.real_valid2
     perf_counter.io.br_inst      := wb_stage.io.real_br_inst
     perf_counter.io.icache_miss  := wb_stage.io.real_icache_miss
     perf_counter.io.dcache_miss  := wb_stage.io.real_dcache_miss
@@ -404,6 +426,12 @@ case class Top() extends Component {
     val cmt_wdata        = Reg(Bits(32 bits)) init (0)
     val cmt_pc           = Reg(Bits(32 bits)) init (0)
     val cmt_inst         = Reg(Bits(32 bits)) init (0)
+    val cmt1_valid       = Reg(Bool()) init (False)
+    val cmt1_wen         = Reg(Bool()) init (False)
+    val cmt1_wdest       = Reg(Bits(8 bits)) init (0)
+    val cmt1_wdata       = Reg(Bits(32 bits)) init (0)
+    val cmt1_pc          = Reg(Bits(32 bits)) init (0)
+    val cmt1_inst        = Reg(Bits(32 bits)) init (0)
     val cmt_excp_flush   = Reg(Bool()) init (False)
     val cmt_ertn         = Reg(Bool()) init (False)
     val cmt_csr_ecode    = Reg(Bits(6 bits)) init (0)
@@ -432,6 +460,12 @@ case class Top() extends Component {
       cmt_wdata        := wb_stage.io.debug_wb_rf_wdata
       cmt_pc           := wb_stage.io.debug_wb_pc
       cmt_inst         := wb_stage.io.debug_wb_inst
+      cmt1_valid       := wb_stage.io.real_valid2
+      cmt1_wen         := wb_stage.io.debug1_wb_rf_wen.orR
+      cmt1_wdest       := B(0, 3 bits) ## wb_stage.io.debug1_wb_rf_wnum
+      cmt1_wdata       := wb_stage.io.debug1_wb_rf_wdata
+      cmt1_pc          := wb_stage.io.debug1_wb_pc
+      cmt1_inst        := wb_stage.io.debug1_wb_inst
       cmt_excp_flush   := wb_stage.io.excp_flush
       cmt_ertn         := wb_stage.io.ertn_flush
       cmt_csr_ecode    := wb_stage.io.csr_ecode
@@ -440,7 +474,7 @@ case class Top() extends Component {
       trap             := False
       trap_code        := id_stage.io.rf_to_diff(10)(7 downto 0)
       cycleCnt         := (cycleCnt.asUInt + 1).asBits
-      instrCnt         := (instrCnt.asUInt + wb_stage.io.ws_valid_diff.asUInt.resize(64)).asBits
+      instrCnt         := (instrCnt.asUInt + wb_stage.io.ws_valid_diff.asUInt.resize(64) + wb_stage.io.real_valid2.asUInt.resize(64)).asBits
     }
 
     val difftestInstrCommit = DifftestInstrCommit()
@@ -460,6 +494,24 @@ case class Top() extends Component {
     difftestInstrCommit.io.wdata          := B(0, 32 bits) ## cmt_wdata
     difftestInstrCommit.io.csr_rstat      := cmt_csr_rstat_en
     difftestInstrCommit.io.csr_data       := cmt_csr_data
+
+    val difftestInstrCommit1 = DifftestInstrCommit()
+    difftestInstrCommit1.io.clock          := io.aclk
+    difftestInstrCommit1.io.coreid         := B(0, 8 bits)
+    difftestInstrCommit1.io.index          := B(1, 8 bits)
+    difftestInstrCommit1.io.valid          := cmt1_valid
+    difftestInstrCommit1.io.pc             := B(0, 32 bits) ## cmt1_pc
+    difftestInstrCommit1.io.instr          := cmt1_inst
+    difftestInstrCommit1.io.skip           := False
+    difftestInstrCommit1.io.is_TLBFILL     := False
+    difftestInstrCommit1.io.TLBFILL_index  := B(0, 5 bits)
+    difftestInstrCommit1.io.is_CNTinst     := False
+    difftestInstrCommit1.io.timer_64_value := B(0, 64 bits)
+    difftestInstrCommit1.io.wen            := cmt1_wen
+    difftestInstrCommit1.io.wdest          := cmt1_wdest
+    difftestInstrCommit1.io.wdata          := B(0, 32 bits) ## cmt1_wdata
+    difftestInstrCommit1.io.csr_rstat      := False
+    difftestInstrCommit1.io.csr_data       := B(0, 32 bits)
 
     val difftestExcpEvent = DifftestExcpEvent()
     difftestExcpEvent.io.clock         := io.aclk
@@ -599,5 +651,10 @@ case class Top() extends Component {
     io.debug0_wb_rf_wnum  := wb_stage.io.debug_wb_rf_wnum
     io.debug0_wb_rf_wdata := wb_stage.io.debug_wb_rf_wdata
     io.debug0_wb_inst     := wb_stage.io.debug_wb_inst
+    io.debug1_wb_pc       := wb_stage.io.debug1_wb_pc
+    io.debug1_wb_rf_wen   := wb_stage.io.debug1_wb_rf_wen
+    io.debug1_wb_rf_wnum  := wb_stage.io.debug1_wb_rf_wnum
+    io.debug1_wb_rf_wdata := wb_stage.io.debug1_wb_rf_wdata
+    io.debug1_wb_inst     := wb_stage.io.debug1_wb_inst
   }
 }

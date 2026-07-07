@@ -22,6 +22,8 @@ case class ICache() extends Component {
     val addr_ok              = out Bool ()
     val data_ok              = out Bool ()
     val rdata                = out Bits (32 bits)
+    val rdata_next           = out Bits (32 bits)
+    val rdata_next_valid     = out Bool ()
     val uncache_en           = in  Bool ()
     val icacop_op_en         = in  Bool ()
     val cacop_op_mode        = in  Bits (2 bits)
@@ -78,8 +80,10 @@ case class ICache() extends Component {
   val cache_hit = Bool()
 
   val way_load_word = Vec.fill(2)(Bits(32 bits))
+  val way_load_next_word = Vec.fill(2)(Bits(32 bits))
   val way_data      = Vec.fill(2)(Bits(128 bits))
   val load_res      = Bits(32 bits)
+  val load_next_res = Bits(32 bits)
 
   val main_idle2lookup   = Bool()
   val main_lookup2lookup = Bool()
@@ -221,10 +225,13 @@ case class ICache() extends Component {
     way_data(i) := way_bank_douta(i)(3) ## way_bank_douta(i)(2) ## way_bank_douta(i)(1) ## way_bank_douta(i)(0)
 
     way_load_word(i) := way_data(i).subdivideIn(32 bits)(request_buffer_offset(3 downto 2).asUInt)
+    way_load_next_word(i) := way_data(i).subdivideIn(32 bits)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))
   }
 
   load_res := Mux(way_hit(0), way_load_word(0), B(0, 32 bits)) |
               Mux(way_hit(1), way_load_word(1), B(0, 32 bits))
+  load_next_res := Mux(way_hit(0), way_load_next_word(0), B(0, 32 bits)) |
+                   Mux(way_hit(1), way_load_next_word(1), B(0, 32 bits))
 
   /*====================================main state miss=======================================*/
 
@@ -292,6 +299,11 @@ case class ICache() extends Component {
   // output
   io.rdata := Mux(main_state_is_lookup, load_res, B(0, 32 bits)) |
               Mux(main_state_is_refill, io.ret_data, B(0, 32 bits))
+  io.rdata_next := load_next_res
+  io.rdata_next_valid := main_state_is_lookup &&
+                         cache_hit &&
+                         !request_buffer_offset(3 downto 2).andR &&
+                         !(request_buffer_uncache_en || request_buffer_icacop)
 
   for (i <- 0 until 2; j <- 0 until 4) {
     /*===============================bank addra logic==============================*/
