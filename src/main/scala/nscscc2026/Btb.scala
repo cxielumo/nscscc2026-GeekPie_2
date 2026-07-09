@@ -5,7 +5,7 @@ import spinal.lib._
 
 /** Branch target buffer of openLA500 (LoongArch32R), 1:1 port of btb.v.
   *   - 128-entry CAM BTB for targets
-  *   - 128-entry BHT with 2-bit saturating counters for direction
+  *   - hybrid local/global BHT with 2-bit saturating counters for direction
   *   - 16-entry jirl CAM (ras_pc)
   *   - 8-entry return address stack (ras)
   * Prediction result is returned one cycle after fetch_en (fetch_pc_r/fetch_en_r).
@@ -42,7 +42,10 @@ case class Btb() extends Component {
   val btb_pc      = Vec(Reg(Bits(30 bits)), CpuDefs.BTB_ENTRY_NUM)
   val btb_target  = Vec(Reg(Bits(30 bits)), CpuDefs.BTB_ENTRY_NUM)
   val btb_valid   = Reg(Bits(CpuDefs.BTB_ENTRY_NUM bits)) init 0
-  val bht_counter = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
+  val local_bht_counter  = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
+  val global_bht_counter = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
+  val choice_counter     = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
+  val global_history     = Reg(Bits(CpuDefs.BTB_INDEX_WD bits)) init 0
 
   val ras_pc      = Vec(Reg(Bits(30 bits)), 16)
   val ras_valid   = Reg(Bits(16 bits)) init 0
@@ -71,10 +74,12 @@ case class Btb() extends Component {
   val ras_match                    = Bool()
 
   val btb_match_target             = Bits(30 bits)
-  val btb_match_bht_counter        = Bits(2 bits)
+  val btb_match_taken              = Bool()
   val btb_match_index              = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val fetch_bht_index              = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val operate_bht_index            = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val fetch_local_bht_index        = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val fetch_global_bht_index       = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val operate_local_bht_index      = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val operate_global_bht_index     = Bits(CpuDefs.BTB_INDEX_WD bits)
 
   val ras_match_index              = Bits(4 bits)
 
@@ -91,8 +96,18 @@ case class Btb() extends Component {
   val btb_untaken_entry_t          = Bits(CpuDefs.BTB_ENTRY_NUM bits)
   val btb_sel_one_untaken_entry    = Bits(CpuDefs.BTB_INDEX_WD bits)
   val btb_has_one_untaken_entry    = Bool()
-  val btb_entry_bht_index          = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), CpuDefs.BTB_ENTRY_NUM)
+  val btb_entry_local_bht_index    = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), CpuDefs.BTB_ENTRY_NUM)
+  val btb_entry_global_bht_index   = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), CpuDefs.BTB_ENTRY_NUM)
   val all_btb_entries              = B((BigInt(1) << CpuDefs.BTB_ENTRY_NUM) - 1, CpuDefs.BTB_ENTRY_NUM bits)
+  val bht_update_en                = Bool()
+  val operate_local_taken          = Bool()
+  val operate_global_taken         = Bool()
+
+  def satInc(value: Bits): Bits = Mux(value === B"2'b11", B"2'b11", (value.asUInt + 1).asBits)
+  def satDec(value: Bits): Bits = Mux(value === B"2'b00", B"2'b00", (value.asUInt - 1).asBits)
+  def satUpdate(value: Bits, taken: Bool): Bits = Mux(taken, satInc(value), satDec(value))
+  def hybridTaken(localCounter: Bits, globalCounter: Bits, chooser: Bits): Bool =
+    Mux(chooser(1), globalCounter(1), localCounter(1))
 
   // --- fetch pipeline registers ---
   fetch_en_r := io.fetch_en
@@ -122,8 +137,13 @@ case class Btb() extends Component {
   ras_add_entry_index          := Mux(ras_all_entry_valid, fcsr(3 downto 0), ras_select_one_invalid_entry)
   ras_all_entry_valid          := ras_valid.andR
   ras_select_one_invalid_entry := Tools.firstOneIndex(~ras_valid)
-  fetch_bht_index              := fetch_pc_r(8 downto 2)
-  operate_bht_index            := io.operate_pc(8 downto 2)
+  fetch_local_bht_index        := fetch_pc_r(8 downto 2)
+  fetch_global_bht_index       := fetch_local_bht_index ^ global_history
+  operate_local_bht_index      := io.operate_pc(8 downto 2)
+  operate_global_bht_index     := operate_local_bht_index ^ global_history
+  bht_update_en                := io.add_entry || io.target_error || io.pre_error || io.pre_right
+  operate_local_taken          := local_bht_counter(operate_local_bht_index.asUInt)(1)
+  operate_global_taken         := global_bht_counter(operate_global_bht_index.asUInt)(1)
 
   // --- BTB / RAS / valid update ---
   when(io.operate_en && !io.pop_ras) {
@@ -133,20 +153,27 @@ case class Btb() extends Component {
       btb_valid(btb_add_entry_index.asUInt)   := True
       btb_pc(btb_add_entry_index.asUInt)      := io.operate_pc(31 downto 2)
       btb_target(btb_add_entry_index.asUInt)  := io.right_target(31 downto 2)
-      bht_counter(operate_bht_index.asUInt)   := B"2'b10"
     } elsewhen(io.target_error) {
       btb_target(io.operate_index.asUInt)  := io.right_target(31 downto 2)
-      bht_counter(operate_bht_index.asUInt) := B"2'b10"
-    } elsewhen(io.pre_error || io.pre_right) {
-      when(io.right_orien) {
-        when(bht_counter(operate_bht_index.asUInt) =/= B"2'b11") {
-          bht_counter(operate_bht_index.asUInt) := (bht_counter(operate_bht_index.asUInt).asUInt + 1).asBits
-        }
-      } otherwise {
-        when(bht_counter(operate_bht_index.asUInt) =/= B"2'b00") {
-          bht_counter(operate_bht_index.asUInt) := (bht_counter(operate_bht_index.asUInt).asUInt - 1).asBits
+    }
+
+    when(bht_update_en) {
+      local_bht_counter(operate_local_bht_index.asUInt) :=
+        satUpdate(local_bht_counter(operate_local_bht_index.asUInt), io.right_orien)
+      global_bht_counter(operate_global_bht_index.asUInt) :=
+        satUpdate(global_bht_counter(operate_global_bht_index.asUInt), io.right_orien)
+
+      when(operate_local_taken =/= operate_global_taken) {
+        when(operate_global_taken === io.right_orien) {
+          choice_counter(operate_local_bht_index.asUInt) :=
+            satInc(choice_counter(operate_local_bht_index.asUInt))
+        } otherwise {
+          choice_counter(operate_local_bht_index.asUInt) :=
+            satDec(choice_counter(operate_local_bht_index.asUInt))
         }
       }
+
+      global_history := global_history(CpuDefs.BTB_INDEX_WD - 2 downto 0) ## io.right_orien.asBits
     }
   } elsewhen(io.operate_en && io.pop_ras) {
     when(io.add_entry) {
@@ -158,13 +185,19 @@ case class Btb() extends Component {
   // --- CAM match combinational logic ---
   for (i <- 0 until CpuDefs.BTB_ENTRY_NUM) {
     btb_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === btb_pc(i)) && btb_valid(i))
-    btb_entry_bht_index(i) := btb_pc(i)(6 downto 0)
+    btb_entry_local_bht_index(i) := btb_pc(i)(6 downto 0)
+    btb_entry_global_bht_index(i) := btb_entry_local_bht_index(i) ^ global_history
   }
   for (i <- 0 until 16) {
     ras_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
   }
   for (i <- 0 until CpuDefs.BTB_ENTRY_NUM) {
-    btb_untaken_entry(i) := btb_valid(i) && !bht_counter(btb_entry_bht_index(i).asUInt).orR
+    btb_untaken_entry(i) := btb_valid(i) &&
+      !hybridTaken(
+        local_bht_counter(btb_entry_local_bht_index(i).asUInt),
+        global_bht_counter(btb_entry_global_bht_index(i).asUInt),
+        choice_counter(btb_entry_local_bht_index(i).asUInt)
+      )
   }
 
   btb_match := btb_match_rd.orR
@@ -176,12 +209,16 @@ case class Btb() extends Component {
   ras_match_index := Tools.encode(ras_match_rd)
 
   btb_match_target  := btb_target(btb_match_index.asUInt)
-  btb_match_bht_counter := bht_counter(fetch_bht_index.asUInt)
+  btb_match_taken := hybridTaken(
+    local_bht_counter(fetch_local_bht_index.asUInt),
+    global_bht_counter(fetch_global_bht_index.asUInt),
+    choice_counter(fetch_local_bht_index.asUInt)
+  )
 
   io.ret_pc := (Mux(ras_match, ras_top ## B"2'b00", B(0, 32 bits)) |
                 Mux(btb_match, btb_match_target ## B"2'b00", B(0, 32 bits)))
   io.ret_en := btb_match || ras_match
-  io.taken  := (btb_match && btb_match_bht_counter(1)) || ras_match
+  io.taken  := (btb_match && btb_match_taken) || ras_match
   io.ret_index := Mux(btb_match, btb_match_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
                   Mux(ras_match, B"3'b000" ## ras_match_index, B(0, CpuDefs.BTB_INDEX_WD bits))
 

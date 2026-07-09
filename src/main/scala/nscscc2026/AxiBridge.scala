@@ -98,6 +98,9 @@ case class AxiBridge() extends Component {
   val wvalid  = Reg(Bool()) init (False)
   val bready  = Reg(Bool()) init (False)
 
+  // AXI read data channel is always ready after reset.
+  rready.allowUnsetRegToAvoidLatch
+
   io.arid    := arid
   io.araddr  := araddr
   io.arlen   := arlen

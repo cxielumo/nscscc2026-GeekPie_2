@@ -12,18 +12,18 @@ case class IfStage() extends Component {
 
   val io = new Bundle {
     // allowin
-    val ds_allowin          = in  Bool ()
+    val id_allowin          = in  Bool ()
     // brbus
     val br_bus              = in  Bits (CpuDefs.BR_BUS_WD bits)
-    // to ds
-    val fs_to_ds_valid      = out Bool ()
-    val fs_to_ds_bus        = out Bits (CpuDefs.FS_TO_DS_BUS_WD bits)
+    // to id
+    val if_to_id_valid      = out Bool ()
+    val if_to_id_bus        = out Bits (CpuDefs.IF_TO_ID_BUS_WD bits)
     // exception
     val excp_flush          = in  Bool ()
     val ertn_flush          = in  Bool ()
     val refetch_flush       = in  Bool ()
     val icacop_flush        = in  Bool ()
-    val ws_pc               = in  Bits (32 bits)
+    val wb_pc               = in  Bits (32 bits)
     val csr_eentry          = in  Bits (32 bits)
     val csr_era             = in  Bits (32 bits)
     val excp_tlbrefill      = in  Bool ()
@@ -104,10 +104,10 @@ case class IfStage() extends Component {
   val inst_rd_next_buff_valid = Reg(Bool()) init (False)
   val inst_buff_enable      = Reg(Bool()) init (False)
 
-  val fs_valid              = Reg(Bool()) init (False)
-  val fs_pc                 = Reg(Bits(32 bits)) init (B(0x1bfffffc, 32 bits)) // trick: nextpc = 0x1c000000 at reset
-  val fs_excp               = Reg(Bool()) init (False)
-  val fs_excp_num           = Reg(Bool()) init (False)
+  val if_valid              = Reg(Bool()) init (False)
+  val if_pc                 = Reg(Bits(32 bits)) init (B(0x1bfffffc, 32 bits)) // trick: nextpc = 0x1c000000 at reset
+  val if_excp               = Reg(Bool()) init (False)
+  val if_excp_num           = Reg(Bool()) init (False)
 
   //---------------------------------------------------------------------------
   // combinational signals
@@ -122,9 +122,9 @@ case class IfStage() extends Component {
   val flush_inst_delay   = flush_sign && !io.inst_addr_ok || io.idle_flush
   val flush_inst_go_dirt = flush_sign && io.inst_addr_ok && !io.idle_flush
 
-  val fs_inst = Mux(inst_buff_enable, inst_rd_buff, io.inst_rdata)
-  val fs_inst_next = Mux(inst_buff_enable, inst_rd_next_buff, io.inst_rdata_next)
-  val fs_inst_next_valid = Mux(inst_buff_enable, inst_rd_next_buff_valid, io.inst_rdata_next_valid)
+  val if_inst = Mux(inst_buff_enable, inst_rd_buff, io.inst_rdata)
+  val if_inst_next = Mux(inst_buff_enable, inst_rd_next_buff, io.inst_rdata_next)
+  val if_inst_next_valid = Mux(inst_buff_enable, inst_rd_next_buff_valid, io.inst_rdata_next_valid)
 
   def isSimpleAlu(inst: Bits): Bool = {
     val op_31_26 = inst(31 downto 26)
@@ -186,16 +186,16 @@ case class IfStage() extends Component {
        op_19_15_d(0x10))
   }
 
-  val pairDest0 = fs_inst(4 downto 0)
-  val pairRj1   = fs_inst_next(9 downto 5)
-  val pairRk1   = fs_inst_next(14 downto 10)
-  val fs_static_pair_valid = fs_inst_next_valid &&
-                             isSimpleAlu(fs_inst) &&
-                             isSimpleAlu(fs_inst_next) &&
+  val pairDest0 = if_inst(4 downto 0)
+  val pairRj1   = if_inst_next(9 downto 5)
+  val pairRk1   = if_inst_next(14 downto 10)
+  val if_static_pair_valid = if_inst_next_valid &&
+                             isSimpleAlu(if_inst) &&
+                             isSimpleAlu(if_inst_next) &&
                              (pairDest0 =/= B(0, 5 bits)) &&
-                             !(needRj(fs_inst_next) && (pairRj1 === pairDest0)) &&
-                             !(needRk(fs_inst_next) && (pairRk1 === pairDest0)) &&
-                             (fs_inst_next(4 downto 0) =/= pairDest0)
+                             !(needRj(if_inst_next) && (pairRj1 === pairDest0)) &&
+                             !(needRk(if_inst_next) && (pairRk1 === pairDest0)) &&
+                             (if_inst_next(4 downto 0) =/= pairDest0)
 
   // uncache / addr-trans mode judgement
   val da_mode = io.csr_da && !io.csr_pg
@@ -204,22 +204,22 @@ case class IfStage() extends Component {
   // addr dmw trans
   val dmw0_en = ((io.csr_dmw0(0) && io.csr_plv === B(0, 2 bits)) ||
                  (io.csr_dmw0(3) && io.csr_plv === B(3, 2 bits))) &&
-                (fs_pc(31 downto 29) === io.csr_dmw0(31 downto 29)) && pg_mode
+                (if_pc(31 downto 29) === io.csr_dmw0(31 downto 29)) && pg_mode
   val dmw1_en = ((io.csr_dmw1(0) && io.csr_plv === B(0, 2 bits)) ||
                  (io.csr_dmw1(3) && io.csr_plv === B(3, 2 bits))) &&
-                (fs_pc(31 downto 29) === io.csr_dmw1(31 downto 29)) && pg_mode
+                (if_pc(31 downto 29) === io.csr_dmw1(31 downto 29)) && pg_mode
 
   val inst_addr_trans_en = pg_mode && !dmw0_en && !dmw1_en
 
   // tlb exceptions
-  val fs_excp_tlbr = !io.inst_tlb_found && inst_addr_trans_en
-  val fs_excp_pif  = !io.inst_tlb_v && inst_addr_trans_en
-  val fs_excp_ppi  = (io.csr_plv.asUInt > io.inst_tlb_plv.asUInt) && inst_addr_trans_en
+  val if_excp_tlbr = !io.inst_tlb_found && inst_addr_trans_en
+  val if_excp_pif  = !io.inst_tlb_v && inst_addr_trans_en
+  val if_excp_ppi  = (io.csr_plv.asUInt > io.inst_tlb_plv.asUInt) && inst_addr_trans_en
 
-  val tlb_excp_cancel_req = fs_excp_tlbr || fs_excp_pif || fs_excp_ppi
+  val tlb_excp_cancel_req = if_excp_tlbr || if_excp_pif || if_excp_ppi
 
-  val excp     = fs_excp || fs_excp_tlbr || fs_excp_pif || fs_excp_ppi
-  val excp_num = fs_excp_ppi ## fs_excp_pif ## fs_excp_tlbr ## fs_excp_num
+  val excp     = if_excp || if_excp_tlbr || if_excp_pif || if_excp_ppi
+  val excp_num = if_excp_ppi ## if_excp_pif ## if_excp_tlbr ## if_excp_num
 
   // btb lock read-back
   val fetch_btb_target = (io.btb_taken && io.btb_en) || (btb_lock_en && btb_lock_buffer(39))
@@ -228,16 +228,16 @@ case class IfStage() extends Component {
   val btb_index_t  = Mux(btb_lock_en, btb_lock_buffer(38 downto 32), B(0, CpuDefs.BTB_INDEX_WD bits)) | io.btb_index
   val btb_taken_t  = btb_lock_en && btb_lock_buffer(39) || io.btb_taken
   val btb_en_t     = btb_lock_en || io.btb_en
-  val fs_pair_seq_valid = fs_static_pair_valid && !btb_en_t
-  val seq_pc = (fs_pc.asUInt + Mux(fs_pair_seq_valid, U(8, 32 bits), U(4, 32 bits))).asBits
+  val if_pair_seq_valid = if_static_pair_valid && !btb_en_t
+  val seq_pc = (if_pc.asUInt + Mux(if_pair_seq_valid, U(8, 32 bits), U(4, 32 bits))).asBits
 
   // exception / flush entries
   val excp_entry = Mux(io.excp_tlbrefill, io.csr_tlbrentry, B(0, 32 bits)) |
                    Mux(!io.excp_tlbrefill, io.csr_eentry, B(0, 32 bits))
 
-  val ws_pc_plus4 = (io.ws_pc.asUInt + 4).asBits
+  val wb_pc_plus4 = (io.wb_pc.asUInt + 4).asBits
   val inst_flush_pc = Mux(io.ertn_flush, io.csr_era, B(0, 32 bits)) |
-                      Mux(io.refetch_flush || io.icacop_flush || io.idle_flush, ws_pc_plus4, B(0, 32 bits))
+                      Mux(io.refetch_flush || io.icacop_flush || io.idle_flush, wb_pc_plus4, B(0, 32 bits))
 
   // when tlb excp, stop inst fetch until excp_flush, unless a state machine is working
   val tlb_excp_lock_pc = tlb_excp_cancel_req &&
@@ -258,18 +258,18 @@ case class IfStage() extends Component {
   val pfs_excp_num  = pfs_excp_adef
 
   // IF ready / allowin
-  val fs_ready_go = io.inst_data_ok || inst_buff_enable || excp
-  val fs_allowin  = !fs_valid || fs_ready_go && io.ds_allowin
+  val if_ready_go = io.inst_data_ok || inst_buff_enable || excp
+  val if_allowin  = !if_valid || if_ready_go && io.id_allowin
 
   // inst valid : when flush_sign meets icache busy, valid should not set immediately
-  val inst_valid = (fs_allowin && !pfs_excp && !tlb_excp_lock_pc || flush_sign || btb_pre_error_flush) &&
+  val inst_valid = (if_allowin && !pfs_excp && !tlb_excp_lock_pc || flush_sign || btb_pre_error_flush) &&
                    !(io.idle_flush || idle_lock)
 
   // pre-IF ready go
   val pfs_ready_go = (inst_valid || pfs_excp) && io.inst_addr_ok
   val to_fs_valid  = pfs_ready_go // NOTE: Verilog is ~reset && pfs_ready_go; reset factor dropped (feeds resettable regs only)
 
-  val fs_to_ds_valid = fs_valid && fs_ready_go
+  val if_to_id_valid = if_valid && if_ready_go
 
   val inst_uncache_en = (da_mode && (io.csr_datf === B(0, 2 bits)))               ||
                         (dmw0_en && (io.csr_dmw0(5 downto 4) === B(0, 2 bits)))   ||
@@ -282,16 +282,16 @@ case class IfStage() extends Component {
   //---------------------------------------------------------------------------
   // outputs
   //---------------------------------------------------------------------------
-  val fs_to_ds_slot0_bus = btb_ret_pc_t ## btb_index_t ## btb_taken_t ## btb_en_t ##
-                           io.icache_miss ## excp ## excp_num ## fs_inst ## fs_pc // 110:0
-  val fs_to_ds_slot1_valid = fs_pair_seq_valid && !excp
-  val fs_to_ds_slot1_bus   = btb_ret_pc_t ## btb_index_t ## False ## False ##
-                             io.icache_miss ## False ## B(0, 4 bits) ## fs_inst_next ##
-                             (fs_pc.asUInt + U(4, 32 bits)).asBits
+  val if_to_id_slot0_bus = btb_ret_pc_t ## btb_index_t ## btb_taken_t ## btb_en_t ##
+                           io.icache_miss ## excp ## excp_num ## if_inst ## if_pc // 110:0
+  val if_to_id_slot1_valid = if_pair_seq_valid && !excp
+  val if_to_id_slot1_bus   = btb_ret_pc_t ## btb_index_t ## False ## False ##
+                             io.icache_miss ## False ## B(0, 4 bits) ## if_inst_next ##
+                             (if_pc.asUInt + U(4, 32 bits)).asBits
 
-  io.fs_to_ds_bus := fs_to_ds_slot1_valid ## fs_to_ds_slot1_bus ## fs_to_ds_slot0_bus
+  io.if_to_id_bus := if_to_id_slot1_valid ## if_to_id_slot1_bus ## if_to_id_slot0_bus
 
-  io.fs_to_ds_valid      := fs_to_ds_valid
+  io.if_to_id_valid      := if_to_id_valid
   io.inst_valid          := inst_valid
   io.inst_op             := False
   io.inst_wstrb          := B(0, 4 bits)
@@ -340,11 +340,11 @@ case class IfStage() extends Component {
     is(br_target_inst_req_empty) {
       when(flush_sign) {
         br_target_inst_req_state := br_target_inst_req_empty
-      } .elsewhen(btb_pre_error_flush && !fs_valid && !io.inst_addr_ok) {
+      } .elsewhen(btb_pre_error_flush && !if_valid && !io.inst_addr_ok) {
         br_target_inst_req_state  := br_target_inst_req_wait_slot
         br_target_inst_req_buffer := btb_pre_error_flush_target
-      } .elsewhen((btb_pre_error_flush && !io.inst_addr_ok && fs_valid) ||
-                  (btb_pre_error_flush && io.inst_addr_ok && !fs_valid)) {
+      } .elsewhen((btb_pre_error_flush && !io.inst_addr_ok && if_valid) ||
+                  (btb_pre_error_flush && io.inst_addr_ok && !if_valid)) {
         br_target_inst_req_state  := br_target_inst_req_wait_br_target
         br_target_inst_req_buffer := btb_pre_error_flush_target
       }
@@ -379,10 +379,10 @@ case class IfStage() extends Component {
   //---------------------------------------------------------------------------
   // inst read buffer : use for stall situation
   //---------------------------------------------------------------------------
-  when((fs_ready_go && io.ds_allowin) || flush_sign) {
+  when((if_ready_go && io.id_allowin) || flush_sign) {
     inst_buff_enable := False
     inst_rd_next_buff_valid := False
-  } .elsewhen(io.inst_data_ok && !io.ds_allowin) {
+  } .elsewhen(io.inst_data_ok && !io.id_allowin) {
     inst_rd_buff             := io.inst_rdata
     inst_rd_next_buff        := io.inst_rdata_next
     inst_rd_next_buff_valid  := io.inst_rdata_next_valid
@@ -393,14 +393,14 @@ case class IfStage() extends Component {
   // IF stage valid + pc/excp latch
   //---------------------------------------------------------------------------
   when(flush_inst_delay) {
-    fs_valid := False
-  } .elsewhen(fs_allowin) {
-    fs_valid := to_fs_valid
+    if_valid := False
+  } .elsewhen(if_allowin) {
+    if_valid := to_fs_valid
   }
 
-  when(to_fs_valid && (fs_allowin || flush_inst_go_dirt)) {
-    fs_pc       := nextpc
-    fs_excp     := pfs_excp
-    fs_excp_num := pfs_excp_num
+  when(to_fs_valid && (if_allowin || flush_inst_go_dirt)) {
+    if_pc       := nextpc
+    if_excp     := pfs_excp
+    if_excp_num := pfs_excp_num
   }
 }

@@ -6,7 +6,7 @@ import spinal.lib._
 /** 1:1 translation of tlb_entry.v (openLA500 LoongArch32R MMU CAM TLB).
   * Dual search ports, single write port, single read port, invalidate port.
   * Search inputs are registered one cycle (posedge clk, conditional on fetch);
-  * the CAM match therefore uses the registered request — timing preserved.
+  * the CAM match therefore uses the registered request; timing preserved.
   */
 case class TlbEntry(tlbnum: Int = 32) extends Component {
   setDefinitionName("tlb_entry")

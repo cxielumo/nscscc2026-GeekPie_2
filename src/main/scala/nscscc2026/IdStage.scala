@@ -10,30 +10,30 @@ case class IdStage() extends Component {
 
   val io = new Bundle {
     // allowin
-    val es_allowin           = in  Bool ()
-    val ds_allowin           = out Bool ()
-    // from fs
-    val fs_to_ds_valid       = in  Bool ()
-    val fs_to_ds_bus         = in  Bits (CpuDefs.FS_TO_DS_BUS_WD bits)
-    // from es/ms forward path
-    val es_to_ds_forward_bus = in  Bits (CpuDefs.ES_TO_DS_FORWARD_BUS bits)
-    val ms_to_ds_forward_bus = in  Bits (CpuDefs.MS_TO_DS_FORWARD_BUS bits)
-    val es_slot1_to_ds_forward_bus = in  Bits (CpuDefs.ES_TO_DS_FORWARD_BUS bits)
-    val ms_slot1_to_ds_forward_bus = in  Bits (CpuDefs.MS_TO_DS_FORWARD_BUS bits)
-    // to es
-    val ds_to_es_valid       = out Bool ()
-    val ds_to_es_bus         = out Bits (CpuDefs.DS_TO_ES_BUS_WD bits)
+    val exe_allowin           = in  Bool ()
+    val id_allowin           = out Bool ()
+    // from if
+    val if_to_id_valid       = in  Bool ()
+    val if_to_id_bus         = in  Bits (CpuDefs.IF_TO_ID_BUS_WD bits)
+    // from exe/mem forward path
+    val exe_to_id_forward_bus = in  Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
+    val mem_to_id_forward_bus = in  Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
+    val exe_slot1_to_id_forward_bus = in  Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
+    val mem_slot1_to_id_forward_bus = in  Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
+    // to exe
+    val id_to_exe_valid       = out Bool ()
+    val id_to_exe_bus         = out Bits (CpuDefs.ID_TO_EXE_BUS_WD bits)
     // dual-issue front-end bring-up: slot0 still feeds the existing EX path.
-    val ds_slot1_issue_valid = out Bool ()
-    val ds_slot1_alu_op      = out Bits (14 bits)
-    val ds_slot1_src1        = out Bits (32 bits)
-    val ds_slot1_src2        = out Bits (32 bits)
-    val ds_slot1_gr_we       = out Bool ()
-    val ds_slot1_dest        = out Bits (5 bits)
-    val ds_slot1_inst        = out Bits (32 bits)
-    val ds_slot1_pc          = out Bits (32 bits)
-    val ds_dual_issue_block  = out Bits (8 bits)
-    // to fs
+    val id_slot1_issue_valid = out Bool ()
+    val id_slot1_alu_op      = out Bits (14 bits)
+    val id_slot1_src1        = out Bits (32 bits)
+    val id_slot1_src2        = out Bits (32 bits)
+    val id_slot1_gr_we       = out Bool ()
+    val id_slot1_dest        = out Bits (5 bits)
+    val id_slot1_inst        = out Bits (32 bits)
+    val id_slot1_pc          = out Bits (32 bits)
+    val id_dual_issue_block  = out Bits (8 bits)
+    // to if
     val br_bus               = out Bits (CpuDefs.BR_BUS_WD bits)
     val br_flush             = in  Bool ()
     // exception
@@ -44,9 +44,9 @@ case class IdStage() extends Component {
     // idle
     val idle_flush           = in  Bool ()
     // tlb ins
-    val es_tlb_inst_stall    = in  Bool ()
-    val ms_tlb_inst_stall    = in  Bool ()
-    val ws_tlb_inst_stall    = in  Bool ()
+    val exe_tlb_inst_stall    = in  Bool ()
+    val mem_tlb_inst_stall    = in  Bool ()
+    val wb_tlb_inst_stall    = in  Bool ()
     // interrupt
     val has_int              = in  Bool ()
     // csr
@@ -57,11 +57,11 @@ case class IdStage() extends Component {
     val timer_64             = in  Bits (64 bits)
     val csr_tid              = in  Bits (32 bits)
     // llbit
-    val ds_llbit             = in  Bool ()
+    val id_llbit             = in  Bool ()
     // every stage valid sign
-    val es_to_ds_valid       = in  Bool ()
-    val ms_to_ds_valid       = in  Bool ()
-    val ws_to_ds_valid       = in  Bool ()
+    val exe_to_id_valid       = in  Bool ()
+    val mem_to_id_valid       = in  Bool ()
+    val wb_to_id_valid       = in  Bool ()
     // from axi
     val write_buffer_empty   = in  Bool ()
     // from dcache
@@ -85,58 +85,58 @@ case class IdStage() extends Component {
     val debug_rf_rdata1      = out Bits (32 bits)
     val rf_to_diff           = out Vec(Bits(32 bits), 32)
     // to rf: for write back
-    val ws_to_rf_bus         = in  Bits (CpuDefs.WS_TO_RF_BUS_WD bits)
-    val ws_to_rf_bus2        = in  Bits (CpuDefs.WS_TO_RF_BUS_WD bits)
+    val wb_to_rf_bus         = in  Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
+    val wb_to_rf_bus2        = in  Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
   }
 
-  val ds_valid = Reg(Bool()) init (False)
+  val id_valid = Reg(Bool()) init (False)
 
-  val fs_to_ds_bus_r = Reg(Bits(CpuDefs.FS_TO_DS_BUS_WD bits))
+  val if_to_id_bus_r = Reg(Bits(CpuDefs.IF_TO_ID_BUS_WD bits))
 
-  val fs_to_ds_slot0_bus = fs_to_ds_bus_r((CpuDefs.FS_TO_DS_SLOT_WD - 1) downto 0)
-  val fs_to_ds_slot1_bus = fs_to_ds_bus_r((CpuDefs.FS_TO_DS_SLOT_WD * 2 - 1) downto CpuDefs.FS_TO_DS_SLOT_WD)
-  val ds_slot1_valid     = fs_to_ds_bus_r(CpuDefs.FS_TO_DS_SLOT_WD * 2)
+  val if_to_id_slot0_bus = if_to_id_bus_r((CpuDefs.IF_TO_ID_SLOT_WD - 1) downto 0)
+  val if_to_id_slot1_bus = if_to_id_bus_r((CpuDefs.IF_TO_ID_SLOT_WD * 2 - 1) downto CpuDefs.IF_TO_ID_SLOT_WD)
+  val id_slot1_valid     = if_to_id_bus_r(CpuDefs.IF_TO_ID_SLOT_WD * 2)
 
-  val ds_btb_target  = fs_to_ds_slot0_bus(110 downto 79)
-  val ds_btb_index   = fs_to_ds_slot0_bus(78 downto 72)
-  val ds_btb_taken   = fs_to_ds_slot0_bus(71)
-  val ds_btb_en      = fs_to_ds_slot0_bus(70)
-  val ds_icache_miss = fs_to_ds_slot0_bus(69)
-  val ds_excp        = fs_to_ds_slot0_bus(68)
-  val ds_excp_num    = fs_to_ds_slot0_bus(67 downto 64)
-  val ds_inst        = fs_to_ds_slot0_bus(63 downto 32)
-  val ds_pc          = fs_to_ds_slot0_bus(31 downto 0)
+  val id_btb_target  = if_to_id_slot0_bus(110 downto 79)
+  val id_btb_index   = if_to_id_slot0_bus(78 downto 72)
+  val id_btb_taken   = if_to_id_slot0_bus(71)
+  val id_btb_en      = if_to_id_slot0_bus(70)
+  val id_icache_miss = if_to_id_slot0_bus(69)
+  val id_excp        = if_to_id_slot0_bus(68)
+  val id_excp_num    = if_to_id_slot0_bus(67 downto 64)
+  val id_inst        = if_to_id_slot0_bus(63 downto 32)
+  val id_pc          = if_to_id_slot0_bus(31 downto 0)
 
-  val ds1_icache_miss = fs_to_ds_slot1_bus(69)
-  val ds1_excp        = fs_to_ds_slot1_bus(68)
-  val ds1_excp_num    = fs_to_ds_slot1_bus(67 downto 64)
-  val ds1_inst        = fs_to_ds_slot1_bus(63 downto 32)
-  val ds1_pc          = fs_to_ds_slot1_bus(31 downto 0)
+  val id1_icache_miss = if_to_id_slot1_bus(69)
+  val id1_excp        = if_to_id_slot1_bus(68)
+  val id1_excp_num    = if_to_id_slot1_bus(67 downto 64)
+  val id1_inst        = if_to_id_slot1_bus(63 downto 32)
+  val id1_pc          = if_to_id_slot1_bus(31 downto 0)
 
-  val rf_we    = io.ws_to_rf_bus(37)
-  val rf_waddr = io.ws_to_rf_bus(36 downto 32)
-  val rf_wdata = io.ws_to_rf_bus(31 downto 0)
-  val rf_we2    = io.ws_to_rf_bus2(37)
-  val rf_waddr2 = io.ws_to_rf_bus2(36 downto 32)
-  val rf_wdata2 = io.ws_to_rf_bus2(31 downto 0)
+  val rf_we    = io.wb_to_rf_bus(37)
+  val rf_waddr = io.wb_to_rf_bus(36 downto 32)
+  val rf_wdata = io.wb_to_rf_bus(31 downto 0)
+  val rf_we2    = io.wb_to_rf_bus2(37)
+  val rf_waddr2 = io.wb_to_rf_bus2(36 downto 32)
+  val rf_wdata2 = io.wb_to_rf_bus2(31 downto 0)
 
   // instruction fields
-  val op_31_26 = ds_inst(31 downto 26)
-  val op_25_22 = ds_inst(25 downto 22)
-  val op_21_20 = ds_inst(21 downto 20)
-  val op_19_15 = ds_inst(19 downto 15)
+  val op_31_26 = id_inst(31 downto 26)
+  val op_25_22 = id_inst(25 downto 22)
+  val op_21_20 = id_inst(21 downto 20)
+  val op_19_15 = id_inst(19 downto 15)
 
-  val rd = ds_inst(4 downto 0)
-  val rj = ds_inst(9 downto 5)
-  val rk = ds_inst(14 downto 10)
+  val rd = id_inst(4 downto 0)
+  val rj = id_inst(9 downto 5)
+  val rk = id_inst(14 downto 10)
 
-  val i12 = ds_inst(21 downto 10)
-  val i14 = ds_inst(23 downto 10)
-  val i20 = ds_inst(24 downto 5)
-  val i16 = ds_inst(25 downto 10)
-  val i26 = ds_inst(9 downto 0) ## ds_inst(25 downto 10)
+  val i12 = id_inst(21 downto 10)
+  val i14 = id_inst(23 downto 10)
+  val i20 = id_inst(24 downto 5)
+  val i16 = id_inst(25 downto 10)
+  val i26 = id_inst(9 downto 0) ## id_inst(25 downto 10)
 
-  val csr_idx = ds_inst(23 downto 10)
+  val csr_idx = id_inst(23 downto 10)
 
   val op_31_26_d = Tools.decode(op_31_26)
   val op_25_22_d = Tools.decode(op_25_22)
@@ -201,14 +201,14 @@ case class IdStage() extends Component {
   val inst_bge       = op_31_26_d(0x19)
   val inst_bltu      = op_31_26_d(0x1a)
   val inst_bgeu      = op_31_26_d(0x1b)
-  val inst_lu12i_w   = op_31_26_d(0x05) & !ds_inst(25)
-  val inst_pcaddi    = op_31_26_d(0x06) & !ds_inst(25)
-  val inst_pcaddu12i = op_31_26_d(0x07) & !ds_inst(25)
-  val inst_csrxchg   = op_31_26_d(0x01) & !ds_inst(25) & !ds_inst(24) & (!rj_d(0x00) & !rj_d(0x01)) // rj != 0,1
-  val inst_ll_w      = op_31_26_d(0x08) & !ds_inst(25) & !ds_inst(24)
-  val inst_sc_w      = op_31_26_d(0x08) & !ds_inst(25) &  ds_inst(24)
-  val inst_csrrd     = op_31_26_d(0x01) & !ds_inst(25) & !ds_inst(24) & rj_d(0x00)
-  val inst_csrwr     = op_31_26_d(0x01) & !ds_inst(25) & !ds_inst(24) & rj_d(0x01)
+  val inst_lu12i_w   = op_31_26_d(0x05) & !id_inst(25)
+  val inst_pcaddi    = op_31_26_d(0x06) & !id_inst(25)
+  val inst_pcaddu12i = op_31_26_d(0x07) & !id_inst(25)
+  val inst_csrxchg   = op_31_26_d(0x01) & !id_inst(25) & !id_inst(24) & (!rj_d(0x00) & !rj_d(0x01)) // rj != 0,1
+  val inst_ll_w      = op_31_26_d(0x08) & !id_inst(25) & !id_inst(24)
+  val inst_sc_w      = op_31_26_d(0x08) & !id_inst(25) &  id_inst(24)
+  val inst_csrrd     = op_31_26_d(0x01) & !id_inst(25) & !id_inst(24) & rj_d(0x00)
+  val inst_csrwr     = op_31_26_d(0x01) & !id_inst(25) & !id_inst(24) & rj_d(0x01)
   val inst_rdcntid_w = op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x0) & op_19_15_d(0x00) & rk_d(0x18) & rd_d(0x00)
   val inst_rdcntvl_w = op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x0) & op_19_15_d(0x00) & rk_d(0x18) & rj_d(0x00) & !rd_d(0x00)
   val inst_rdcntvh_w = op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x0) & op_19_15_d(0x00) & rk_d(0x19) & rj_d(0x00)
@@ -219,169 +219,169 @@ case class IdStage() extends Component {
   val inst_tlbfill   = op_31_26_d(0x01) & op_25_22_d(0x9) & op_21_20_d(0x0) & op_19_15_d(0x10) & rk_d(0x0d) & rj_d(0x00) & rd_d(0x00)
   val inst_cpucfg    = op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x0) & op_19_15_d(0x00) & rk_d(0x1b)
 
-  val ds1_op_31_26 = ds1_inst(31 downto 26)
-  val ds1_op_25_22 = ds1_inst(25 downto 22)
-  val ds1_op_21_20 = ds1_inst(21 downto 20)
-  val ds1_op_19_15 = ds1_inst(19 downto 15)
-  val ds1_rd        = ds1_inst(4 downto 0)
-  val ds1_rj        = ds1_inst(9 downto 5)
-  val ds1_rk        = ds1_inst(14 downto 10)
+  val id1_op_31_26 = id1_inst(31 downto 26)
+  val id1_op_25_22 = id1_inst(25 downto 22)
+  val id1_op_21_20 = id1_inst(21 downto 20)
+  val id1_op_19_15 = id1_inst(19 downto 15)
+  val id1_rd        = id1_inst(4 downto 0)
+  val id1_rj        = id1_inst(9 downto 5)
+  val id1_rk        = id1_inst(14 downto 10)
 
-  val ds1_op_31_26_d = Tools.decode(ds1_op_31_26)
-  val ds1_op_25_22_d = Tools.decode(ds1_op_25_22)
-  val ds1_op_21_20_d = Tools.decode(ds1_op_21_20)
-  val ds1_op_19_15_d = Tools.decode(ds1_op_19_15)
+  val id1_op_31_26_d = Tools.decode(id1_op_31_26)
+  val id1_op_25_22_d = Tools.decode(id1_op_25_22)
+  val id1_op_21_20_d = Tools.decode(id1_op_21_20)
+  val id1_op_19_15_d = Tools.decode(id1_op_19_15)
 
-  val ds1_inst_add_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x00)
-  val ds1_inst_sub_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x02)
-  val ds1_inst_slt       = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x04)
-  val ds1_inst_sltu      = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x05)
-  val ds1_inst_nor       = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x08)
-  val ds1_inst_and       = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x09)
-  val ds1_inst_or        = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x0a)
-  val ds1_inst_xor       = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x0b)
-  val ds1_inst_orn       = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x0c)
-  val ds1_inst_andn      = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x0d)
-  val ds1_inst_sll_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x0e)
-  val ds1_inst_srl_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x0f)
-  val ds1_inst_sra_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x10)
-  val ds1_inst_mul_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x18)
-  val ds1_inst_mulh_w    = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x19)
-  val ds1_inst_mulh_wu   = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x1) & ds1_op_19_15_d(0x1a)
-  val ds1_inst_div_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x2) & ds1_op_19_15_d(0x00)
-  val ds1_inst_mod_w     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x2) & ds1_op_19_15_d(0x01)
-  val ds1_inst_div_wu    = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x2) & ds1_op_19_15_d(0x02)
-  val ds1_inst_mod_wu    = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x0) & ds1_op_21_20_d(0x2) & ds1_op_19_15_d(0x03)
-  val ds1_inst_slli_w    = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x1) & ds1_op_21_20_d(0x0) & ds1_op_19_15_d(0x01)
-  val ds1_inst_srli_w    = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x1) & ds1_op_21_20_d(0x0) & ds1_op_19_15_d(0x09)
-  val ds1_inst_srai_w    = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x1) & ds1_op_21_20_d(0x0) & ds1_op_19_15_d(0x11)
-  val ds1_inst_slti      = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x8)
-  val ds1_inst_sltui     = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0x9)
-  val ds1_inst_addi_w    = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0xa)
-  val ds1_inst_andi      = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0xd)
-  val ds1_inst_ori       = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0xe)
-  val ds1_inst_xori      = ds1_op_31_26_d(0x00) & ds1_op_25_22_d(0xf)
-  val ds1_inst_lu12i_w   = ds1_op_31_26_d(0x05) & !ds1_inst(25)
-  val ds1_inst_pcaddi    = ds1_op_31_26_d(0x06) & !ds1_inst(25)
-  val ds1_inst_pcaddu12i = ds1_op_31_26_d(0x07) & !ds1_inst(25)
+  val id1_inst_add_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x00)
+  val id1_inst_sub_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x02)
+  val id1_inst_slt       = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x04)
+  val id1_inst_sltu      = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x05)
+  val id1_inst_nor       = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x08)
+  val id1_inst_and       = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x09)
+  val id1_inst_or        = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x0a)
+  val id1_inst_xor       = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x0b)
+  val id1_inst_orn       = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x0c)
+  val id1_inst_andn      = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x0d)
+  val id1_inst_sll_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x0e)
+  val id1_inst_srl_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x0f)
+  val id1_inst_sra_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x10)
+  val id1_inst_mul_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x18)
+  val id1_inst_mulh_w    = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x19)
+  val id1_inst_mulh_wu   = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x1) & id1_op_19_15_d(0x1a)
+  val id1_inst_div_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x2) & id1_op_19_15_d(0x00)
+  val id1_inst_mod_w     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x2) & id1_op_19_15_d(0x01)
+  val id1_inst_div_wu    = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x2) & id1_op_19_15_d(0x02)
+  val id1_inst_mod_wu    = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x0) & id1_op_21_20_d(0x2) & id1_op_19_15_d(0x03)
+  val id1_inst_slli_w    = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x1) & id1_op_21_20_d(0x0) & id1_op_19_15_d(0x01)
+  val id1_inst_srli_w    = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x1) & id1_op_21_20_d(0x0) & id1_op_19_15_d(0x09)
+  val id1_inst_srai_w    = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x1) & id1_op_21_20_d(0x0) & id1_op_19_15_d(0x11)
+  val id1_inst_slti      = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x8)
+  val id1_inst_sltui     = id1_op_31_26_d(0x00) & id1_op_25_22_d(0x9)
+  val id1_inst_addi_w    = id1_op_31_26_d(0x00) & id1_op_25_22_d(0xa)
+  val id1_inst_andi      = id1_op_31_26_d(0x00) & id1_op_25_22_d(0xd)
+  val id1_inst_ori       = id1_op_31_26_d(0x00) & id1_op_25_22_d(0xe)
+  val id1_inst_xori      = id1_op_31_26_d(0x00) & id1_op_25_22_d(0xf)
+  val id1_inst_lu12i_w   = id1_op_31_26_d(0x05) & !id1_inst(25)
+  val id1_inst_pcaddi    = id1_op_31_26_d(0x06) & !id1_inst(25)
+  val id1_inst_pcaddu12i = id1_op_31_26_d(0x07) & !id1_inst(25)
 
-  val ds1_simple_alu = ds1_inst_add_w |
-                       ds1_inst_sub_w |
-                       ds1_inst_slt |
-                       ds1_inst_sltu |
-                       ds1_inst_nor |
-                       ds1_inst_and |
-                       ds1_inst_or |
-                       ds1_inst_xor |
-                       ds1_inst_orn |
-                       ds1_inst_andn |
-                       ds1_inst_sll_w |
-                       ds1_inst_srl_w |
-                       ds1_inst_sra_w |
-                       ds1_inst_slli_w |
-                       ds1_inst_srli_w |
-                       ds1_inst_srai_w |
-                       ds1_inst_slti |
-                       ds1_inst_sltui |
-                       ds1_inst_addi_w |
-                       ds1_inst_andi |
-                       ds1_inst_ori |
-                       ds1_inst_xori |
-                       ds1_inst_lu12i_w |
-                       ds1_inst_pcaddi |
-                       ds1_inst_pcaddu12i
-  val ds1_mul_div = ds1_inst_mul_w |
-                    ds1_inst_mulh_w |
-                    ds1_inst_mulh_wu |
-                    ds1_inst_div_w |
-                    ds1_inst_mod_w |
-                    ds1_inst_div_wu |
-                    ds1_inst_mod_wu
-  val ds1_can_use_slot1 = ds1_simple_alu | ds1_mul_div
+  val id1_simple_alu = id1_inst_add_w |
+                       id1_inst_sub_w |
+                       id1_inst_slt |
+                       id1_inst_sltu |
+                       id1_inst_nor |
+                       id1_inst_and |
+                       id1_inst_or |
+                       id1_inst_xor |
+                       id1_inst_orn |
+                       id1_inst_andn |
+                       id1_inst_sll_w |
+                       id1_inst_srl_w |
+                       id1_inst_sra_w |
+                       id1_inst_slli_w |
+                       id1_inst_srli_w |
+                       id1_inst_srai_w |
+                       id1_inst_slti |
+                       id1_inst_sltui |
+                       id1_inst_addi_w |
+                       id1_inst_andi |
+                       id1_inst_ori |
+                       id1_inst_xori |
+                       id1_inst_lu12i_w |
+                       id1_inst_pcaddi |
+                       id1_inst_pcaddu12i
+  val id1_mul_div = id1_inst_mul_w |
+                    id1_inst_mulh_w |
+                    id1_inst_mulh_wu |
+                    id1_inst_div_w |
+                    id1_inst_mod_w |
+                    id1_inst_div_wu |
+                    id1_inst_mod_wu
+  val id1_can_use_slot1 = id1_simple_alu | id1_mul_div
 
-  val ds1_need_rj = ds1_inst_add_w |
-                    ds1_inst_sub_w |
-                    ds1_inst_addi_w |
-                    ds1_inst_slt |
-                    ds1_inst_sltu |
-                    ds1_inst_slti |
-                    ds1_inst_sltui |
-                    ds1_inst_and |
-                    ds1_inst_or |
-                    ds1_inst_nor |
-                    ds1_inst_xor |
-                    ds1_inst_andi |
-                    ds1_inst_ori |
-                    ds1_inst_xori |
-                    ds1_inst_mul_w |
-                    ds1_inst_mulh_w |
-                    ds1_inst_mulh_wu |
-                    ds1_inst_div_w |
-                    ds1_inst_div_wu |
-                    ds1_inst_mod_w |
-                    ds1_inst_mod_wu |
-                    ds1_inst_sll_w |
-                    ds1_inst_srl_w |
-                    ds1_inst_sra_w |
-                    ds1_inst_slli_w |
-                    ds1_inst_srli_w |
-                    ds1_inst_srai_w
+  val id1_need_rj = id1_inst_add_w |
+                    id1_inst_sub_w |
+                    id1_inst_addi_w |
+                    id1_inst_slt |
+                    id1_inst_sltu |
+                    id1_inst_slti |
+                    id1_inst_sltui |
+                    id1_inst_and |
+                    id1_inst_or |
+                    id1_inst_nor |
+                    id1_inst_xor |
+                    id1_inst_andi |
+                    id1_inst_ori |
+                    id1_inst_xori |
+                    id1_inst_mul_w |
+                    id1_inst_mulh_w |
+                    id1_inst_mulh_wu |
+                    id1_inst_div_w |
+                    id1_inst_div_wu |
+                    id1_inst_mod_w |
+                    id1_inst_mod_wu |
+                    id1_inst_sll_w |
+                    id1_inst_srl_w |
+                    id1_inst_sra_w |
+                    id1_inst_slli_w |
+                    id1_inst_srli_w |
+                    id1_inst_srai_w
 
-  val ds1_need_rkd = ds1_inst_add_w |
-                     ds1_inst_sub_w |
-                     ds1_inst_slt |
-                     ds1_inst_sltu |
-                     ds1_inst_and |
-                     ds1_inst_or |
-                     ds1_inst_nor |
-                     ds1_inst_xor |
-                     ds1_inst_mul_w |
-                     ds1_inst_mulh_w |
-                     ds1_inst_mulh_wu |
-                     ds1_inst_div_w |
-                     ds1_inst_div_wu |
-                     ds1_inst_mod_w |
-                     ds1_inst_mod_wu |
-                     ds1_inst_sll_w |
-                     ds1_inst_srl_w |
-                     ds1_inst_sra_w
+  val id1_need_rkd = id1_inst_add_w |
+                     id1_inst_sub_w |
+                     id1_inst_slt |
+                     id1_inst_sltu |
+                     id1_inst_and |
+                     id1_inst_or |
+                     id1_inst_nor |
+                     id1_inst_xor |
+                     id1_inst_mul_w |
+                     id1_inst_mulh_w |
+                     id1_inst_mulh_wu |
+                     id1_inst_div_w |
+                     id1_inst_div_wu |
+                     id1_inst_mod_w |
+                     id1_inst_mod_wu |
+                     id1_inst_sll_w |
+                     id1_inst_srl_w |
+                     id1_inst_sra_w
 
-  val ds1_gr_we = ds1_can_use_slot1
-  val ds1_dest  = ds1_rd
+  val id1_gr_we = id1_can_use_slot1
+  val id1_dest  = id1_rd
 
-  val ds1_alu_op = Bits(14 bits)
-  ds1_alu_op(0) := ds1_inst_add_w |
-                   ds1_inst_addi_w |
-                   ds1_inst_pcaddi |
-                   ds1_inst_pcaddu12i
-  ds1_alu_op(1)  := ds1_inst_sub_w
-  ds1_alu_op(2)  := ds1_inst_slt | ds1_inst_slti
-  ds1_alu_op(3)  := ds1_inst_sltu | ds1_inst_sltui
-  ds1_alu_op(4)  := ds1_inst_and | ds1_inst_andi
-  ds1_alu_op(5)  := ds1_inst_nor
-  ds1_alu_op(6)  := ds1_inst_or | ds1_inst_ori
-  ds1_alu_op(7)  := ds1_inst_xor | ds1_inst_xori
-  ds1_alu_op(8)  := ds1_inst_sll_w | ds1_inst_slli_w
-  ds1_alu_op(9)  := ds1_inst_srl_w | ds1_inst_srli_w
-  ds1_alu_op(10) := ds1_inst_sra_w | ds1_inst_srai_w
-  ds1_alu_op(11) := ds1_inst_lu12i_w
-  ds1_alu_op(12) := ds1_inst_andn
-  ds1_alu_op(13) := ds1_inst_orn
+  val id1_alu_op = Bits(14 bits)
+  id1_alu_op(0) := id1_inst_add_w |
+                   id1_inst_addi_w |
+                   id1_inst_pcaddi |
+                   id1_inst_pcaddu12i
+  id1_alu_op(1)  := id1_inst_sub_w
+  id1_alu_op(2)  := id1_inst_slt | id1_inst_slti
+  id1_alu_op(3)  := id1_inst_sltu | id1_inst_sltui
+  id1_alu_op(4)  := id1_inst_and | id1_inst_andi
+  id1_alu_op(5)  := id1_inst_nor
+  id1_alu_op(6)  := id1_inst_or | id1_inst_ori
+  id1_alu_op(7)  := id1_inst_xor | id1_inst_xori
+  id1_alu_op(8)  := id1_inst_sll_w | id1_inst_slli_w
+  id1_alu_op(9)  := id1_inst_srl_w | id1_inst_srli_w
+  id1_alu_op(10) := id1_inst_sra_w | id1_inst_srai_w
+  id1_alu_op(11) := id1_inst_lu12i_w
+  id1_alu_op(12) := id1_inst_andn
+  id1_alu_op(13) := id1_inst_orn
 
-  val ds1_i12 = ds1_inst(21 downto 10)
-  val ds1_i20 = ds1_inst(24 downto 5)
-  val ds1_need_ui5  = ds1_inst_slli_w | ds1_inst_srli_w | ds1_inst_srai_w
-  val ds1_need_si12 = ds1_inst_addi_w | ds1_inst_slti | ds1_inst_sltui
-  val ds1_need_ui12 = ds1_inst_andi | ds1_inst_ori | ds1_inst_xori
-  val ds1_need_si20 = ds1_inst_lu12i_w | ds1_inst_pcaddu12i
-  val ds1_need_si20_pc = ds1_inst_pcaddi
-  val ds1_imm = Mux(ds1_need_ui5,     B(0, 27 bits) ## ds1_rk,                            B(0, 32 bits)) |
-                Mux(ds1_need_si12,    ds1_i12.asSInt.resize(32).asBits,                   B(0, 32 bits)) |
-                Mux(ds1_need_ui12,    B(0, 20 bits) ## ds1_i12,                           B(0, 32 bits)) |
-                Mux(ds1_need_si20,    ds1_i20 ## B(0, 12 bits),                           B(0, 32 bits)) |
-                Mux(ds1_need_si20_pc, (ds1_i20 ## B(0, 2 bits)).asSInt.resize(32).asBits, B(0, 32 bits))
-  val ds1_src1_is_pc  = ds1_inst_pcaddi | ds1_inst_pcaddu12i
-  val ds1_src2_is_imm = ds1_need_ui5 | ds1_need_si12 | ds1_need_ui12 | ds1_need_si20 | ds1_need_si20_pc
+  val id1_i12 = id1_inst(21 downto 10)
+  val id1_i20 = id1_inst(24 downto 5)
+  val id1_need_ui5  = id1_inst_slli_w | id1_inst_srli_w | id1_inst_srai_w
+  val id1_need_si12 = id1_inst_addi_w | id1_inst_slti | id1_inst_sltui
+  val id1_need_ui12 = id1_inst_andi | id1_inst_ori | id1_inst_xori
+  val id1_need_si20 = id1_inst_lu12i_w | id1_inst_pcaddu12i
+  val id1_need_si20_pc = id1_inst_pcaddi
+  val id1_imm = Mux(id1_need_ui5,     B(0, 27 bits) ## id1_rk,                            B(0, 32 bits)) |
+                Mux(id1_need_si12,    id1_i12.asSInt.resize(32).asBits,                   B(0, 32 bits)) |
+                Mux(id1_need_ui12,    B(0, 20 bits) ## id1_i12,                           B(0, 32 bits)) |
+                Mux(id1_need_si20,    id1_i20 ## B(0, 12 bits),                           B(0, 32 bits)) |
+                Mux(id1_need_si20_pc, (id1_i20 ## B(0, 2 bits)).asSInt.resize(32).asBits, B(0, 32 bits))
+  val id1_src1_is_pc  = id1_inst_pcaddi | id1_inst_pcaddu12i
+  val id1_src2_is_imm = id1_need_ui5 | id1_need_si12 | id1_need_ui12 | id1_need_si20 | id1_need_si20_pc
 
   val dst_is_r1 = inst_bl
   val dst_is_rj = inst_rdcntid_w
@@ -463,7 +463,7 @@ case class IdStage() extends Component {
   val need_si20_pc = inst_pcaddi
   val need_si26_pc = inst_b | inst_bl
 
-  val ds_imm = Mux(need_ui5,     B(0, 27 bits) ## rk,                                B(0, 32 bits)) |
+  val id_imm = Mux(need_ui5,     B(0, 27 bits) ## rk,                                B(0, 32 bits)) |
                Mux(need_si12,    i12.asSInt.resize(32).asBits,                       B(0, 32 bits)) |
                Mux(need_ui12,    B(0, 20 bits) ## i12,                               B(0, 32 bits)) |
                Mux(need_si14_pc, (i14 ## B(0, 2 bits)).asSInt.resize(32).asBits,     B(0, 32 bits)) |
@@ -540,7 +540,7 @@ case class IdStage() extends Component {
               !inst_ibar &
               !inst_nop
 
-  val store_op = inst_st_b | inst_st_h | inst_st_w | (inst_sc_w & io.ds_llbit)
+  val store_op = inst_st_b | inst_st_h | inst_st_w | (inst_sc_w & io.id_llbit)
 
   // {rdcnt_en, rdcnt_result}
   val rdcnt_cat = Mux(inst_rdcntvl_w, True ## io.timer_64(31 downto 0),  B(0, 33 bits)) |
@@ -550,7 +550,7 @@ case class IdStage() extends Component {
   val rdcnt_result = rdcnt_cat(31 downto 0)
 
   val csr_data = Mux(rdcnt_en, rdcnt_result,
-                 Mux(inst_sc_w, B(0, 31 bits) ## io.ds_llbit, io.rd_csr_data))
+                 Mux(inst_sc_w, B(0, 31 bits) ## io.id_llbit, io.rd_csr_data))
 
   val res_from_csr = inst_csrrd | inst_csrwr | inst_csrxchg | inst_rdcntid_w | inst_rdcntvh_w | inst_rdcntvl_w | inst_sc_w | inst_cpucfg
   val csr_we       = inst_csrwr | inst_csrxchg
@@ -647,9 +647,9 @@ case class IdStage() extends Component {
   val rf_rdata1 = u_regfile.io.rdata1
   u_regfile.io.raddr2 := rf_raddr2
   val rf_rdata2 = u_regfile.io.rdata2
-  u_regfile.io.raddr3 := ds1_rj
+  u_regfile.io.raddr3 := id1_rj
   val rf_rdata3 = u_regfile.io.rdata3
-  u_regfile.io.raddr4 := ds1_rk
+  u_regfile.io.raddr4 := id1_rk
   val rf_rdata4 = u_regfile.io.rdata4
   u_regfile.io.we    := rf_we
   u_regfile.io.waddr := rf_waddr
@@ -659,25 +659,25 @@ case class IdStage() extends Component {
   u_regfile.io.wdata2 := rf_wdata2
   io.rf_to_diff := u_regfile.io.rf_o
 
-  val es_dep_need_stall = io.es_to_ds_forward_bus(38)
-  val es_forward_enable = io.es_to_ds_forward_bus(37)
-  val es_forward_reg    = io.es_to_ds_forward_bus(36 downto 32)
-  val es_forward_data   = io.es_to_ds_forward_bus(31 downto 0)
+  val exe_dep_need_stall = io.exe_to_id_forward_bus(38)
+  val exe_forward_enable = io.exe_to_id_forward_bus(37)
+  val exe_forward_reg    = io.exe_to_id_forward_bus(36 downto 32)
+  val exe_forward_data   = io.exe_to_id_forward_bus(31 downto 0)
 
-  val ms_dep_need_stall = io.ms_to_ds_forward_bus(38)
-  val ms_forward_enable = io.ms_to_ds_forward_bus(37)
-  val ms_forward_reg    = io.ms_to_ds_forward_bus(36 downto 32)
-  val ms_forward_data   = io.ms_to_ds_forward_bus(31 downto 0)
+  val mem_dep_need_stall = io.mem_to_id_forward_bus(38)
+  val mem_forward_enable = io.mem_to_id_forward_bus(37)
+  val mem_forward_reg    = io.mem_to_id_forward_bus(36 downto 32)
+  val mem_forward_data   = io.mem_to_id_forward_bus(31 downto 0)
 
-  val es1_dep_need_stall = io.es_slot1_to_ds_forward_bus(38)
-  val es1_forward_enable = io.es_slot1_to_ds_forward_bus(37)
-  val es1_forward_reg    = io.es_slot1_to_ds_forward_bus(36 downto 32)
-  val es1_forward_data   = io.es_slot1_to_ds_forward_bus(31 downto 0)
+  val exe1_dep_need_stall = io.exe_slot1_to_id_forward_bus(38)
+  val exe1_forward_enable = io.exe_slot1_to_id_forward_bus(37)
+  val exe1_forward_reg    = io.exe_slot1_to_id_forward_bus(36 downto 32)
+  val exe1_forward_data   = io.exe_slot1_to_id_forward_bus(31 downto 0)
 
-  val ms1_dep_need_stall = io.ms_slot1_to_ds_forward_bus(38)
-  val ms1_forward_enable = io.ms_slot1_to_ds_forward_bus(37)
-  val ms1_forward_reg    = io.ms_slot1_to_ds_forward_bus(36 downto 32)
-  val ms1_forward_data   = io.ms_slot1_to_ds_forward_bus(31 downto 0)
+  val mem1_dep_need_stall = io.mem_slot1_to_id_forward_bus(38)
+  val mem1_forward_enable = io.mem_slot1_to_id_forward_bus(37)
+  val mem1_forward_reg    = io.mem_slot1_to_id_forward_bus(36 downto 32)
+  val mem1_forward_data   = io.mem_slot1_to_id_forward_bus(31 downto 0)
 
   val br_need_reg_data = inst_beq ||
                          inst_bne ||
@@ -689,14 +689,14 @@ case class IdStage() extends Component {
 
   // exe stage first forward: {stall, value, value_forward_es}
   val rf1_forward_cat =
-    Mux((rf_raddr1 === es_forward_reg) && es_forward_enable && inst_need_rj,
-        es_dep_need_stall ## es_forward_data ## es_forward_data,
-    Mux((rf_raddr1 === es1_forward_reg) && es1_forward_enable && inst_need_rj,
-        es1_dep_need_stall ## es1_forward_data ## es1_forward_data,
-    Mux((rf_raddr1 === ms_forward_reg) && ms_forward_enable && inst_need_rj,
-        (ms_dep_need_stall || br_need_reg_data) ## ms_forward_data ## rf_rdata1,
-    Mux((rf_raddr1 === ms1_forward_reg) && ms1_forward_enable && inst_need_rj,
-        (ms1_dep_need_stall || br_need_reg_data) ## ms1_forward_data ## rf_rdata1,
+    Mux((rf_raddr1 === exe_forward_reg) && exe_forward_enable && inst_need_rj,
+        exe_dep_need_stall ## exe_forward_data ## exe_forward_data,
+    Mux((rf_raddr1 === exe1_forward_reg) && exe1_forward_enable && inst_need_rj,
+        exe1_dep_need_stall ## exe1_forward_data ## exe1_forward_data,
+    Mux((rf_raddr1 === mem_forward_reg) && mem_forward_enable && inst_need_rj,
+        (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data ## rf_rdata1,
+    Mux((rf_raddr1 === mem1_forward_reg) && mem1_forward_enable && inst_need_rj,
+        (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data ## rf_rdata1,
         False ## rf_rdata1 ## rf_rdata1))
     ))
   val rf1_forward_stall   = rf1_forward_cat(64)
@@ -704,14 +704,14 @@ case class IdStage() extends Component {
   val rj_value_forward_es = rf1_forward_cat(31 downto 0)
 
   val rf2_forward_cat =
-    Mux((rf_raddr2 === es_forward_reg) && es_forward_enable && inst_need_rkd,
-        es_dep_need_stall ## es_forward_data ## es_forward_data,
-    Mux((rf_raddr2 === es1_forward_reg) && es1_forward_enable && inst_need_rkd,
-        es1_dep_need_stall ## es1_forward_data ## es1_forward_data,
-    Mux((rf_raddr2 === ms_forward_reg) && ms_forward_enable && inst_need_rkd,
-        (ms_dep_need_stall || br_need_reg_data) ## ms_forward_data ## rf_rdata2,
-    Mux((rf_raddr2 === ms1_forward_reg) && ms1_forward_enable && inst_need_rkd,
-        (ms1_dep_need_stall || br_need_reg_data) ## ms1_forward_data ## rf_rdata2,
+    Mux((rf_raddr2 === exe_forward_reg) && exe_forward_enable && inst_need_rkd,
+        exe_dep_need_stall ## exe_forward_data ## exe_forward_data,
+    Mux((rf_raddr2 === exe1_forward_reg) && exe1_forward_enable && inst_need_rkd,
+        exe1_dep_need_stall ## exe1_forward_data ## exe1_forward_data,
+    Mux((rf_raddr2 === mem_forward_reg) && mem_forward_enable && inst_need_rkd,
+        (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data ## rf_rdata2,
+    Mux((rf_raddr2 === mem1_forward_reg) && mem1_forward_enable && inst_need_rkd,
+        (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data ## rf_rdata2,
         False ## rf_rdata2 ## rf_rdata2))
     ))
   val rf2_forward_stall    = rf2_forward_cat(64)
@@ -719,30 +719,30 @@ case class IdStage() extends Component {
   val rkd_value_forward_es = rf2_forward_cat(31 downto 0)
 
   val rf3_forward_cat =
-    Mux((ds1_rj === es_forward_reg) && es_forward_enable && ds1_need_rj,
-        es_dep_need_stall ## es_forward_data,
-    Mux((ds1_rj === es1_forward_reg) && es1_forward_enable && ds1_need_rj,
-        es1_dep_need_stall ## es1_forward_data,
-    Mux((ds1_rj === ms_forward_reg) && ms_forward_enable && ds1_need_rj,
-        ms_dep_need_stall ## ms_forward_data,
-    Mux((ds1_rj === ms1_forward_reg) && ms1_forward_enable && ds1_need_rj,
-        ms1_dep_need_stall ## ms1_forward_data,
+    Mux((id1_rj === exe_forward_reg) && exe_forward_enable && id1_need_rj,
+        exe_dep_need_stall ## exe_forward_data,
+    Mux((id1_rj === exe1_forward_reg) && exe1_forward_enable && id1_need_rj,
+        exe1_dep_need_stall ## exe1_forward_data,
+    Mux((id1_rj === mem_forward_reg) && mem_forward_enable && id1_need_rj,
+        mem_dep_need_stall ## mem_forward_data,
+    Mux((id1_rj === mem1_forward_reg) && mem1_forward_enable && id1_need_rj,
+        mem1_dep_need_stall ## mem1_forward_data,
         False ## rf_rdata3))))
   val rf3_forward_stall = rf3_forward_cat(32)
-  val ds1_rj_value      = rf3_forward_cat(31 downto 0)
+  val id1_rj_value      = rf3_forward_cat(31 downto 0)
 
   val rf4_forward_cat =
-    Mux((ds1_rk === es_forward_reg) && es_forward_enable && ds1_need_rkd,
-        es_dep_need_stall ## es_forward_data,
-    Mux((ds1_rk === es1_forward_reg) && es1_forward_enable && ds1_need_rkd,
-        es1_dep_need_stall ## es1_forward_data,
-    Mux((ds1_rk === ms_forward_reg) && ms_forward_enable && ds1_need_rkd,
-        ms_dep_need_stall ## ms_forward_data,
-    Mux((ds1_rk === ms1_forward_reg) && ms1_forward_enable && ds1_need_rkd,
-        ms1_dep_need_stall ## ms1_forward_data,
+    Mux((id1_rk === exe_forward_reg) && exe_forward_enable && id1_need_rkd,
+        exe_dep_need_stall ## exe_forward_data,
+    Mux((id1_rk === exe1_forward_reg) && exe1_forward_enable && id1_need_rkd,
+        exe1_dep_need_stall ## exe1_forward_data,
+    Mux((id1_rk === mem_forward_reg) && mem_forward_enable && id1_need_rkd,
+        mem_dep_need_stall ## mem_forward_data,
+    Mux((id1_rk === mem1_forward_reg) && mem1_forward_enable && id1_need_rkd,
+        mem1_dep_need_stall ## mem1_forward_data,
         False ## rf_rdata4))))
   val rf4_forward_stall = rf4_forward_cat(32)
-  val ds1_rk_value      = rf4_forward_cat(31 downto 0)
+  val id1_rk_value      = rf4_forward_cat(31 downto 0)
 
   val br_inst = br_need_reg_data || inst_bl || inst_b
 
@@ -761,15 +761,15 @@ case class IdStage() extends Component {
   val excp     = Bool()
   val excp_ine = Bool()
   val excp_ipe = Bool()
-  excp := excp_ipe | inst_syscall | inst_break | ds_excp | excp_ine | io.has_int
-  val excp_num = excp_ipe ## excp_ine ## inst_break ## inst_syscall ## ds_excp_num ## io.has_int
+  excp := excp_ipe | inst_syscall | inst_break | id_excp | excp_ine | io.has_int
+  val excp_num = excp_ipe ## excp_ine ## inst_break ## inst_syscall ## id_excp_num ## io.has_int
 
   io.rd_csr_addr := Mux(inst_cpucfg, (rj_value(13 downto 0).asUInt + U(0x00b0, 14 bits)).asBits, csr_idx)
 
   // when cache operate icache, will refetch inst after this inst.
-  val refetch = (inst_tlbwr || inst_tlbfill || inst_tlbrd || inst_invtlb || inst_ibar) && ds_valid // this inst will change addr trans
+  val refetch = (inst_tlbwr || inst_tlbfill || inst_tlbrd || inst_invtlb || inst_ibar) && id_valid // this inst will change addr trans
 
-  val tlb_inst_stall = io.es_tlb_inst_stall || io.ms_tlb_inst_stall || io.ws_tlb_inst_stall
+  val tlb_inst_stall = io.exe_tlb_inst_stall || io.mem_tlb_inst_stall || io.wb_tlb_inst_stall
 
   val inst_valid = inst_add_w |
                    inst_sub_w |
@@ -865,15 +865,15 @@ case class IdStage() extends Component {
   excp_ipe := kernel_inst && (io.csr_plv === B"2'b11")
 
   // ibar dbar
-  val pipeline_no_empty = io.es_to_ds_valid || io.ms_to_ds_valid || io.ws_to_ds_valid || !io.write_buffer_empty || !io.dcache_empty
+  val pipeline_no_empty = io.exe_to_id_valid || io.mem_to_id_valid || io.wb_to_id_valid || !io.write_buffer_empty || !io.dcache_empty
   val dbar_stall = inst_dbar && pipeline_no_empty
   val ibar_stall = inst_ibar && pipeline_no_empty
 
   // pipeline handshake
-  val ds_slot1_forward_stall = ds_slot1_valid && (rf3_forward_stall || rf4_forward_stall)
-  val ds_ready_go    = !(rf2_forward_stall || rf1_forward_stall || ds_slot1_forward_stall /*|| idle_stall*/ || tlb_inst_stall || ibar_stall || dbar_stall) || excp
-  io.ds_allowin     := !ds_valid || ds_ready_go && io.es_allowin
-  io.ds_to_es_valid := ds_valid && ds_ready_go && !io.br_flush
+  val id_slot1_forward_stall = id_slot1_valid && (rf3_forward_stall || rf4_forward_stall)
+  val id_ready_go    = !(rf2_forward_stall || rf1_forward_stall || id_slot1_forward_stall /*|| idle_stall*/ || tlb_inst_stall || ibar_stall || dbar_stall) || excp
+  io.id_allowin     := !id_valid || id_ready_go && io.exe_allowin
+  io.id_to_exe_valid := id_valid && id_ready_go && !io.br_flush
 
   val ds0_blocks_dual = br_inst |
                         excp |
@@ -892,56 +892,56 @@ case class IdStage() extends Component {
                         inst_tlbwr |
                         inst_tlbfill |
                         inst_invtlb
-  val ds1_dep_on_ds0 = ds_valid &&
+  val id1_dep_on_ds0 = id_valid &&
                        gr_we &&
                        (dest =/= B(0, 5 bits)) &&
-                       ((ds1_need_rj && (ds1_rj === dest)) || (ds1_need_rkd && (ds1_rk === dest)))
-  val ds1_waw_ds0 = ds_valid && gr_we && ds1_gr_we && (dest =/= B(0, 5 bits)) && (ds1_dest === dest)
-  val ds1_bad_slot = ds1_excp || !ds1_can_use_slot1 || ds1_waw_ds0 || ds0_blocks_dual
-  val ds_slot1_issue_valid = ds_valid &&
-                             ds_slot1_valid &&
-                             ds_ready_go &&
-                             io.es_allowin &&
+                       ((id1_need_rj && (id1_rj === dest)) || (id1_need_rkd && (id1_rk === dest)))
+  val id1_waw_ds0 = id_valid && gr_we && id1_gr_we && (dest =/= B(0, 5 bits)) && (id1_dest === dest)
+  val id1_bad_slot = id1_excp || !id1_can_use_slot1 || id1_waw_ds0 || ds0_blocks_dual
+  val id_slot1_issue_valid = id_valid &&
+                             id_slot1_valid &&
+                             id_ready_go &&
+                             io.exe_allowin &&
                              !io.br_flush &&
                              !ds0_blocks_dual &&
-                             !ds1_bad_slot &&
-                             !ds1_dep_on_ds0
+                             !id1_bad_slot &&
+                             !id1_dep_on_ds0
 
-  io.ds_slot1_issue_valid := ds_slot1_issue_valid
-  io.ds_slot1_alu_op      := ds1_alu_op
-  io.ds_slot1_src1        := Mux(ds1_src1_is_pc, ds1_pc, ds1_rj_value)
-  io.ds_slot1_src2        := Mux(ds1_src2_is_imm, ds1_imm, ds1_rk_value)
-  io.ds_slot1_gr_we       := ds1_gr_we
-  io.ds_slot1_dest        := ds1_dest
-  io.ds_slot1_inst        := ds1_inst
-  io.ds_slot1_pc          := ds1_pc
-  io.ds_dual_issue_block  := (!ds_slot1_valid).asBits ##
+  io.id_slot1_issue_valid := id_slot1_issue_valid
+  io.id_slot1_alu_op      := id1_alu_op
+  io.id_slot1_src1        := Mux(id1_src1_is_pc, id1_pc, id1_rj_value)
+  io.id_slot1_src2        := Mux(id1_src2_is_imm, id1_imm, id1_rk_value)
+  io.id_slot1_gr_we       := id1_gr_we
+  io.id_slot1_dest        := id1_dest
+  io.id_slot1_inst        := id1_inst
+  io.id_slot1_pc          := id1_pc
+  io.id_dual_issue_block  := (!id_slot1_valid).asBits ##
                              ds0_blocks_dual.asBits ##
-                             ds1_bad_slot.asBits ##
-                             ds1_dep_on_ds0.asBits ##
-                             (!ds_ready_go).asBits ##
-                             (!io.es_allowin).asBits ##
-                             ds1_icache_miss.asBits ##
-                             ds1_excp_num.orR.asBits
+                             id1_bad_slot.asBits ##
+                             id1_dep_on_ds0.asBits ##
+                             (!id_ready_go).asBits ##
+                             (!io.exe_allowin).asBits ##
+                             id1_icache_miss.asBits ##
+                             id1_excp_num.orR.asBits
 
   val flush_sign = io.excp_flush || io.ertn_flush || io.refetch_flush || io.icacop_flush || io.idle_flush || io.br_flush
 
-  val fs_excp = io.fs_to_ds_bus(68)
+  val if_excp = io.if_to_id_bus(68)
 
   // btb
   val btb_pre_error_flush = False
 
   // bug1 no reset; branch no delay slot
   when(flush_sign) {
-    ds_valid := False
+    id_valid := False
   } otherwise {
-    when(io.ds_allowin) { // bug2 ??
-      ds_valid := io.fs_to_ds_valid
+    when(io.id_allowin) { // bug2 ??
+      id_valid := io.if_to_id_valid
     }
   }
 
-  when(io.fs_to_ds_valid && io.ds_allowin) {
-    fs_to_ds_bus_r := io.fs_to_ds_bus
+  when(io.if_to_id_valid && io.id_allowin) {
+    if_to_id_bus_r := io.if_to_id_bus
   }
 
   io.btb_operate_en    := False
@@ -961,26 +961,26 @@ case class IdStage() extends Component {
   // ll ldw ldhu ldh ldbu ldb
   val inst_ld_en = B(0, 2 bits) ## inst_ll_w ## inst_ld_w ## inst_ld_hu ## inst_ld_h ## inst_ld_bu ## inst_ld_b
   // sc(llbit = 1) stw sth stb
-  val inst_st_en = B(0, 4 bits) ## (io.ds_llbit && inst_sc_w) ## inst_st_w ## inst_st_h ## inst_st_b
+  val inst_st_en = B(0, 4 bits) ## (io.id_llbit && inst_sc_w) ## inst_st_w ## inst_st_h ## inst_st_b
   val inst_csr_rstat_en = (inst_csrrd || inst_csrwr || inst_csrxchg) && (csr_idx.asUInt === 5)
 
   io.br_bus := B(0, CpuDefs.BR_BUS_WD bits)
 
-  io.ds_to_es_bus := ds_btb_target ##     // 399:368 for BRU
-                     ds_btb_index ##      // 367:361 for BRU
-                     ds_btb_taken ##      // 360:360 for BRU
-                     ds_btb_en ##         // 359:359 for BRU
+  io.id_to_exe_bus := id_btb_target ##     // 399:368 for BRU
+                     id_btb_index ##      // 367:361 for BRU
+                     id_btb_taken ##      // 360:360 for BRU
+                     id_btb_en ##         // 359:359 for BRU
                      bru_op ##            // 358:350 for BRU
                      inst_csr_rstat_en ## // 349:349 for difftest
                      inst_st_en ##        // 348:341 for difftest
                      inst_ld_en ##        // 340:333 for difftest
                      (inst_rdcntvl_w | inst_rdcntvh_w | inst_rdcntid_w) ## // 332:332 for difftest
                      io.timer_64 ##       // 331:268 for difftest
-                     ds_inst ##           // 267:236 for difftest
+                     id_inst ##           // 267:236 for difftest
                      inst_idle ##         // 235:235
                      btb_pre_error_flush ## // 234:234
                      br_to_btb ##         // 233:233
-                     ds_icache_miss ##    // 232:232
+                     id_icache_miss ##    // 232:232
                      br_inst ##           // 231:231
                      inst_preld ##        // 230:230
                      inst_valid_cacop ##  // 229:229
@@ -1012,10 +1012,10 @@ case class IdStage() extends Component {
                      gr_we ##             // 134:134
                      store_op ##          // 133:133
                      dest ##              // 132:128
-                     ds_imm ##            // 127:96
+                     id_imm ##            // 127:96
                      rj_value ##          // 95 :64
                      rkd_value ##         // 63 :32
-                     ds_pc                // 31 :0
+                     id_pc                // 31 :0
 
   // debug
   io.debug_rf_rdata1 := rf_raddr1.resized

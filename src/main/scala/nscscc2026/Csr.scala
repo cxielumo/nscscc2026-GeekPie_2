@@ -14,20 +14,20 @@ case class Csr(tlbnum: Int = 32) extends Component {
   noIoPrefix()
 
   val io = new Bundle {
-    // from/to ds
+    // from/to id
     val rd_addr        = in  Bits (14 bits)
     val rd_data        = out Bits (32 bits)
     // timer 64
     val timer_64_out   = out Bits (64 bits)
     val tid_out        = out Bits (32 bits)
-    // from ws
+    // from wb
     val csr_wr_en      = in  Bool ()
     val wr_addr        = in  Bits (14 bits)
     val wr_data        = in  Bits (32 bits)
     // interrupt
     val interrupt      = in  Bits (8 bits)
     val has_int        = out Bool ()
-    // from ws
+    // from wb
     val excp_flush     = in  Bool ()
     val ertn_flush     = in  Bool ()
     val era_in         = in  Bits (32 bits)
@@ -41,17 +41,17 @@ case class Csr(tlbnum: Int = 32) extends Component {
     val excp_tlbrefill = in  Bool ()
     val excp_tlb       = in  Bool ()
     val excp_tlb_vppn  = in  Bits (19 bits)
-    // from ws llbit
+    // from wb llbit
     val llbit_in       = in  Bool ()
     val llbit_set_in   = in  Bool ()
     val lladdr_in      = in  Bits (28 bits)
     val lladdr_set_in  = in  Bool ()
-    // to es
+    // to exe
     val llbit_out      = out Bool ()
     val vppn_out       = out Bits (19 bits)
-    // to ms
+    // to mem
     val lladdr_out     = out Bits (28 bits)
-    // to fs
+    // to if
     val eentry_out     = out Bits (32 bits)
     val era_out        = out Bits (32 bits)
     val tlbrentry_out  = out Bits (32 bits)
@@ -185,6 +185,16 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val csr_cpucfg11 = Reg(Bits(32 bits)) init (B(0x04080001, 32 bits))
   val csr_cpucfg12 = Reg(Bits(32 bits)) init (B(0x04080001, 32 bits))
   val csr_cpucfg13 = Reg(Bits(32 bits)) init (B(0x0,        32 bits))
+
+  // Reset-only constant CSRs; keep them as registers to match the original reset model.
+  csr_cpuid.allowUnsetRegToAvoidLatch
+  csr_ticlr.allowUnsetRegToAvoidLatch
+  csr_cpucfg1.allowUnsetRegToAvoidLatch
+  csr_cpucfg2.allowUnsetRegToAvoidLatch
+  csr_cpucfg10.allowUnsetRegToAvoidLatch
+  csr_cpucfg11.allowUnsetRegToAvoidLatch
+  csr_cpucfg12.allowUnsetRegToAvoidLatch
+  csr_cpucfg13.allowUnsetRegToAvoidLatch
 
   val timer_en = Reg(Bool()) init (False)
   val timer_64 = Reg(Bits(64 bits)) init (0)
@@ -488,13 +498,13 @@ case class Csr(tlbnum: Int = 32) extends Component {
   // timer_64
   timer_64 := (timer_64.asUInt + 1).asBits
 
-  // pgdl (no reset branch; low 12 bits are never written in the Verilog — tie to 0)
+  // pgdl (no reset branch; low 12 bits are never written in the Verilog 鈥?tie to 0)
   csr_pgdl(11 downto 0) := 0
   when(pgdl_wen) {
     csr_pgdl(31 downto 12) := io.wr_data(31 downto 12) // BASE
   }
 
-  // pgdh (no reset branch; low 12 bits are never written in the Verilog — tie to 0)
+  // pgdh (no reset branch; low 12 bits are never written in the Verilog 鈥?tie to 0)
   csr_pgdh(11 downto 0) := 0
   when(pgdh_wen) {
     csr_pgdh(31 downto 12) := io.wr_data(31 downto 12) // BASE
