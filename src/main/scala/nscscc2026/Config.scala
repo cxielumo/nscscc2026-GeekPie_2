@@ -21,7 +21,8 @@ object Config {
 
 object GenerateVerilog extends App {
   Config.spinal.generateVerilog(Top())
-  DifftestVerilogGuard.wrap(Paths.get(Config.spinal.targetDirectory, "core_top.v"))
+  val coreTopPath = Paths.get(Config.spinal.targetDirectory, "core_top.v")
+  DifftestVerilogGuard.wrap(coreTopPath)
 }
 
 object DifftestVerilogGuard {

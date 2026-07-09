@@ -5,7 +5,7 @@ import spinal.lib._
 
 /** Branch target buffer of openLA500 (LoongArch32R), 1:1 port of btb.v.
   *   - 128-entry CAM BTB for targets
-  *   - hybrid local/global BHT with 2-bit saturating counters for direction
+  *   - 4-level tagged TAGE direction predictor, using 4/16/64/256-bit histories
   *   - 16-entry jirl CAM (ras_pc)
   *   - 8-entry return address stack (ras)
   * Prediction result is returned one cycle after fetch_en (fetch_pc_r/fetch_en_r).
@@ -40,15 +40,24 @@ case class Btb() extends Component {
     }
   }
 
+  val TAGE_LEVELS = 4
+  val TAGE_TAG_BITS = 8
+  val TAGE_CTR_BITS = 3
+  val TAGE_USEFUL_BITS = 2
+  val TAGE_HISTORY_BITS = 256
+  val TageHistoryLengths = Seq(4, 16, 64, 256)
+
   // --- memories / registers ---
   // btb_pc records all branch inst pc except jirl; ras_pc only records jirl pc
   val btb_pc      = Vec(Reg(Bits(30 bits)), CpuDefs.BTB_ENTRY_NUM)
   val btb_target  = Vec(Reg(Bits(30 bits)), CpuDefs.BTB_ENTRY_NUM)
   val btb_valid   = Reg(Bits(CpuDefs.BTB_ENTRY_NUM bits)) init 0
-  val local_bht_counter  = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
-  val global_bht_counter = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
-  val choice_counter     = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
-  val global_history     = Reg(Bits(CpuDefs.BTB_INDEX_WD bits)) init 0
+  val base_counter = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
+  val tage_valid   = Vec(Reg(Bits(CpuDefs.BTB_ENTRY_NUM bits)) init 0, TAGE_LEVELS)
+  val tage_tag     = Vec.fill(TAGE_LEVELS)(Vec(Reg(Bits(TAGE_TAG_BITS bits)) init 0, CpuDefs.BTB_ENTRY_NUM))
+  val tage_counter = Vec.fill(TAGE_LEVELS)(Vec(Reg(Bits(TAGE_CTR_BITS bits)) init B"3'b011", CpuDefs.BTB_ENTRY_NUM))
+  val tage_useful  = Vec.fill(TAGE_LEVELS)(Vec(Reg(Bits(TAGE_USEFUL_BITS bits)) init 0, CpuDefs.BTB_ENTRY_NUM))
+  val global_history = Reg(Bits(TAGE_HISTORY_BITS bits)) init 0
 
   val ras_pc      = Vec(Reg(Bits(30 bits)), 16)
   val ras_valid   = Reg(Bits(16 bits)) init 0
@@ -79,11 +88,6 @@ case class Btb() extends Component {
   val btb_match_target             = Bits(30 bits)
   val btb_match_taken              = Bool()
   val btb_match_index              = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val fetch_local_bht_index        = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val fetch_global_bht_index       = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val operate_local_bht_index      = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val operate_global_bht_index     = Bits(CpuDefs.BTB_INDEX_WD bits)
-
   val ras_match_index              = Bits(4 bits)
 
   val btb_all_entry_valid          = Bool()
@@ -99,18 +103,53 @@ case class Btb() extends Component {
   val btb_untaken_entry_t          = Bits(CpuDefs.BTB_ENTRY_NUM bits)
   val btb_sel_one_untaken_entry    = Bits(CpuDefs.BTB_INDEX_WD bits)
   val btb_has_one_untaken_entry    = Bool()
-  val btb_entry_local_bht_index    = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), CpuDefs.BTB_ENTRY_NUM)
-  val btb_entry_global_bht_index   = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), CpuDefs.BTB_ENTRY_NUM)
   val all_btb_entries              = B((BigInt(1) << CpuDefs.BTB_ENTRY_NUM) - 1, CpuDefs.BTB_ENTRY_NUM bits)
   val bht_update_en                = Bool()
-  val operate_local_taken          = Bool()
-  val operate_global_taken         = Bool()
 
-  def satInc(value: Bits): Bits = Mux(value === B"2'b11", B"2'b11", (value.asUInt + 1).asBits)
-  def satDec(value: Bits): Bits = Mux(value === B"2'b00", B"2'b00", (value.asUInt - 1).asBits)
+  def satInc(value: Bits): Bits = Mux(value.andR, value, (value.asUInt + 1).asBits.resize(value.getWidth))
+  def satDec(value: Bits): Bits = Mux(!value.orR, value, (value.asUInt - 1).asBits.resize(value.getWidth))
   def satUpdate(value: Bits, taken: Bool): Bits = Mux(taken, satInc(value), satDec(value))
-  def hybridTaken(localCounter: Bits, globalCounter: Bits, chooser: Bits): Bool =
-    Mux(chooser(1), globalCounter(1), localCounter(1))
+
+  def foldHistory(history: Bits, historyLength: Int, width: Int): Bits = {
+    var folded: Bits = B(0, width bits)
+    for (offset <- 0 until historyLength by width) {
+      val chunkWidth = Math.min(width, historyLength - offset)
+      val chunk = history(offset + chunkWidth - 1 downto offset).resize(width)
+      folded = folded ^ chunk
+    }
+    folded
+  }
+
+  def tageIndex(pc: Bits, level: Int): Bits = {
+    pc(8 downto 2) ^
+      pc(15 downto 9) ^
+      foldHistory(global_history, TageHistoryLengths(level), CpuDefs.BTB_INDEX_WD)
+  }
+
+  def tageTagHash(pc: Bits, level: Int): Bits = {
+    val folded0 = foldHistory(global_history, TageHistoryLengths(level), TAGE_TAG_BITS)
+    val folded1 = foldHistory(global_history, TageHistoryLengths(level), TAGE_TAG_BITS - 1).resize(TAGE_TAG_BITS)
+    pc(9 downto 2) ^ folded0 ^ (folded1.asUInt << 1).resize(TAGE_TAG_BITS).asBits
+  }
+
+  def tagePredict(pc: Bits): Bool = {
+    val baseIndex = pc(8 downto 2)
+    val hit = Bits(TAGE_LEVELS bits)
+    val index = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), TAGE_LEVELS)
+    val tag = Vec(Bits(TAGE_TAG_BITS bits), TAGE_LEVELS)
+    for (level <- 0 until TAGE_LEVELS) {
+      index(level) := tageIndex(pc, level)
+      tag(level) := tageTagHash(pc, level)
+      hit(level) := tage_valid(level)(index(level).asUInt) &&
+        (tage_tag(level)(index(level).asUInt) === tag(level))
+    }
+
+    Mux(hit(3), tage_counter(3)(index(3).asUInt)(TAGE_CTR_BITS - 1),
+      Mux(hit(2), tage_counter(2)(index(2).asUInt)(TAGE_CTR_BITS - 1),
+        Mux(hit(1), tage_counter(1)(index(1).asUInt)(TAGE_CTR_BITS - 1),
+          Mux(hit(0), tage_counter(0)(index(0).asUInt)(TAGE_CTR_BITS - 1),
+            base_counter(baseIndex.asUInt)(1)))))
+  }
 
   // --- fetch pipeline registers ---
   fetch_en_r := io.input.fetch_en
@@ -140,13 +179,40 @@ case class Btb() extends Component {
   ras_add_entry_index          := Mux(ras_all_entry_valid, fcsr(3 downto 0), ras_select_one_invalid_entry)
   ras_all_entry_valid          := ras_valid.andR
   ras_select_one_invalid_entry := Tools.firstOneIndex(~ras_valid)
-  fetch_local_bht_index        := fetch_pc_r(8 downto 2)
-  fetch_global_bht_index       := fetch_local_bht_index ^ global_history
-  operate_local_bht_index      := io.input.operate_pc(8 downto 2)
-  operate_global_bht_index     := operate_local_bht_index ^ global_history
   bht_update_en                := io.input.add_entry || io.input.target_error || io.input.pre_error || io.input.pre_right
-  operate_local_taken          := local_bht_counter(operate_local_bht_index.asUInt)(1)
-  operate_global_taken         := global_bht_counter(operate_global_bht_index.asUInt)(1)
+
+  val operate_base_index = io.input.operate_pc(8 downto 2)
+  val operate_tage_index = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), TAGE_LEVELS)
+  val operate_tage_tag = Vec(Bits(TAGE_TAG_BITS bits), TAGE_LEVELS)
+  val operate_tage_hit = Bits(TAGE_LEVELS bits)
+  val operate_tage_taken = Bits(TAGE_LEVELS bits)
+  for (level <- 0 until TAGE_LEVELS) {
+    operate_tage_index(level) := tageIndex(io.input.operate_pc, level)
+    operate_tage_tag(level) := tageTagHash(io.input.operate_pc, level)
+    operate_tage_hit(level) := tage_valid(level)(operate_tage_index(level).asUInt) &&
+      (tage_tag(level)(operate_tage_index(level).asUInt) === operate_tage_tag(level))
+    operate_tage_taken(level) := tage_counter(level)(operate_tage_index(level).asUInt)(TAGE_CTR_BITS - 1)
+  }
+
+  val operate_provider_hit = operate_tage_hit.orR
+  val operate_provider_level = Bits(2 bits)
+  val operate_provider_taken = Bool()
+  operate_provider_level := Mux(operate_tage_hit(3), B"2'b11",
+    Mux(operate_tage_hit(2), B"2'b10",
+      Mux(operate_tage_hit(1), B"2'b01", B"2'b00")))
+  operate_provider_taken := Mux(operate_tage_hit(3), operate_tage_taken(3),
+    Mux(operate_tage_hit(2), operate_tage_taken(2),
+      Mux(operate_tage_hit(1), operate_tage_taken(1),
+        Mux(operate_tage_hit(0), operate_tage_taken(0), base_counter(operate_base_index.asUInt)(1)))))
+
+  val tage_allocate_need = bht_update_en && (!operate_provider_hit || io.input.pre_error)
+  val tage_allocate_ok = Bits(TAGE_LEVELS bits)
+  for (level <- 0 until TAGE_LEVELS) {
+    val longerThanProvider = !operate_provider_hit || (U(level, 2 bits) > operate_provider_level.asUInt)
+    tage_allocate_ok(level) := longerThanProvider &&
+      (!tage_valid(level)(operate_tage_index(level).asUInt) ||
+        (tage_useful(level)(operate_tage_index(level).asUInt) === B"2'b00"))
+  }
 
   // --- BTB / RAS / valid update ---
   when(io.input.operate_en && !io.input.pop_ras) {
@@ -161,22 +227,66 @@ case class Btb() extends Component {
     }
 
     when(bht_update_en) {
-      local_bht_counter(operate_local_bht_index.asUInt) :=
-        satUpdate(local_bht_counter(operate_local_bht_index.asUInt), io.input.right_orien)
-      global_bht_counter(operate_global_bht_index.asUInt) :=
-        satUpdate(global_bht_counter(operate_global_bht_index.asUInt), io.input.right_orien)
+      base_counter(operate_base_index.asUInt) :=
+        satUpdate(base_counter(operate_base_index.asUInt), io.input.right_orien)
 
-      when(operate_local_taken =/= operate_global_taken) {
-        when(operate_global_taken === io.input.right_orien) {
-          choice_counter(operate_local_bht_index.asUInt) :=
-            satInc(choice_counter(operate_local_bht_index.asUInt))
+      when(operate_provider_hit) {
+        when(operate_provider_level === B"2'b00") {
+          tage_counter(0)(operate_tage_index(0).asUInt) :=
+            satUpdate(tage_counter(0)(operate_tage_index(0).asUInt), io.input.right_orien)
+          tage_useful(0)(operate_tage_index(0).asUInt) :=
+            Mux(operate_provider_taken === io.input.right_orien,
+              satInc(tage_useful(0)(operate_tage_index(0).asUInt)),
+              satDec(tage_useful(0)(operate_tage_index(0).asUInt)))
+        } elsewhen(operate_provider_level === B"2'b01") {
+          tage_counter(1)(operate_tage_index(1).asUInt) :=
+            satUpdate(tage_counter(1)(operate_tage_index(1).asUInt), io.input.right_orien)
+          tage_useful(1)(operate_tage_index(1).asUInt) :=
+            Mux(operate_provider_taken === io.input.right_orien,
+              satInc(tage_useful(1)(operate_tage_index(1).asUInt)),
+              satDec(tage_useful(1)(operate_tage_index(1).asUInt)))
+        } elsewhen(operate_provider_level === B"2'b10") {
+          tage_counter(2)(operate_tage_index(2).asUInt) :=
+            satUpdate(tage_counter(2)(operate_tage_index(2).asUInt), io.input.right_orien)
+          tage_useful(2)(operate_tage_index(2).asUInt) :=
+            Mux(operate_provider_taken === io.input.right_orien,
+              satInc(tage_useful(2)(operate_tage_index(2).asUInt)),
+              satDec(tage_useful(2)(operate_tage_index(2).asUInt)))
         } otherwise {
-          choice_counter(operate_local_bht_index.asUInt) :=
-            satDec(choice_counter(operate_local_bht_index.asUInt))
+          tage_counter(3)(operate_tage_index(3).asUInt) :=
+            satUpdate(tage_counter(3)(operate_tage_index(3).asUInt), io.input.right_orien)
+          tage_useful(3)(operate_tage_index(3).asUInt) :=
+            Mux(operate_provider_taken === io.input.right_orien,
+              satInc(tage_useful(3)(operate_tage_index(3).asUInt)),
+              satDec(tage_useful(3)(operate_tage_index(3).asUInt)))
         }
       }
 
-      global_history := global_history(CpuDefs.BTB_INDEX_WD - 2 downto 0) ## io.input.right_orien.asBits
+      when(tage_allocate_need) {
+        when(tage_allocate_ok(3)) {
+          tage_valid(3)(operate_tage_index(3).asUInt) := True
+          tage_tag(3)(operate_tage_index(3).asUInt) := operate_tage_tag(3)
+          tage_counter(3)(operate_tage_index(3).asUInt) := Mux(io.input.right_orien, B"3'b100", B"3'b011")
+          tage_useful(3)(operate_tage_index(3).asUInt) := B"2'b00"
+        } elsewhen(tage_allocate_ok(2)) {
+          tage_valid(2)(operate_tage_index(2).asUInt) := True
+          tage_tag(2)(operate_tage_index(2).asUInt) := operate_tage_tag(2)
+          tage_counter(2)(operate_tage_index(2).asUInt) := Mux(io.input.right_orien, B"3'b100", B"3'b011")
+          tage_useful(2)(operate_tage_index(2).asUInt) := B"2'b00"
+        } elsewhen(tage_allocate_ok(1)) {
+          tage_valid(1)(operate_tage_index(1).asUInt) := True
+          tage_tag(1)(operate_tage_index(1).asUInt) := operate_tage_tag(1)
+          tage_counter(1)(operate_tage_index(1).asUInt) := Mux(io.input.right_orien, B"3'b100", B"3'b011")
+          tage_useful(1)(operate_tage_index(1).asUInt) := B"2'b00"
+        } elsewhen(tage_allocate_ok(0)) {
+          tage_valid(0)(operate_tage_index(0).asUInt) := True
+          tage_tag(0)(operate_tage_index(0).asUInt) := operate_tage_tag(0)
+          tage_counter(0)(operate_tage_index(0).asUInt) := Mux(io.input.right_orien, B"3'b100", B"3'b011")
+          tage_useful(0)(operate_tage_index(0).asUInt) := B"2'b00"
+        }
+      }
+
+      global_history := global_history(TAGE_HISTORY_BITS - 2 downto 0) ## io.input.right_orien.asBits
     }
   } elsewhen(io.input.operate_en && io.input.pop_ras) {
     when(io.input.add_entry) {
@@ -188,19 +298,12 @@ case class Btb() extends Component {
   // --- CAM match combinational logic ---
   for (i <- 0 until CpuDefs.BTB_ENTRY_NUM) {
     btb_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === btb_pc(i)) && btb_valid(i))
-    btb_entry_local_bht_index(i) := btb_pc(i)(6 downto 0)
-    btb_entry_global_bht_index(i) := btb_entry_local_bht_index(i) ^ global_history
   }
   for (i <- 0 until 16) {
     ras_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
   }
   for (i <- 0 until CpuDefs.BTB_ENTRY_NUM) {
-    btb_untaken_entry(i) := btb_valid(i) &&
-      !hybridTaken(
-        local_bht_counter(btb_entry_local_bht_index(i).asUInt),
-        global_bht_counter(btb_entry_global_bht_index(i).asUInt),
-        choice_counter(btb_entry_local_bht_index(i).asUInt)
-      )
+    btb_untaken_entry(i) := btb_valid(i) && !base_counter(btb_pc(i)(6 downto 0).asUInt)(1)
   }
 
   btb_match := btb_match_rd.orR
@@ -212,11 +315,7 @@ case class Btb() extends Component {
   ras_match_index := Tools.encode(ras_match_rd)
 
   btb_match_target  := btb_target(btb_match_index.asUInt)
-  btb_match_taken := hybridTaken(
-    local_bht_counter(fetch_local_bht_index.asUInt),
-    global_bht_counter(fetch_global_bht_index.asUInt),
-    choice_counter(fetch_local_bht_index.asUInt)
-  )
+  btb_match_taken := tagePredict(fetch_pc_r)
 
   io.output.ret_pc := (Mux(ras_match, ras_top ## B"2'b00", B(0, 32 bits)) |
                 Mux(btb_match, btb_match_target ## B"2'b00", B(0, 32 bits)))
