@@ -2,83 +2,79 @@ package nscscc2026
 
 import spinal.core._
 
-// 1:1 port of chiplab/IP/myCPU/axi_bridge.v
 case class AxiBridge() extends Component {
   setDefinitionName("axi_bridge")
   noIoPrefix()
 
   val io = new Bundle {
-    val arid    = out Bits (4 bits)
-    val araddr  = out Bits (32 bits)
-    val arlen   = out Bits (8 bits)
-    val arsize  = out Bits (3 bits)
-    val arburst = out Bits (2 bits)
-    val arlock  = out Bits (2 bits)
-    val arcache = out Bits (4 bits)
-    val arprot  = out Bits (3 bits)
-    val arvalid = out Bool()
-    val arready = in Bool()
+    val input = new Bundle {
+      val arready = in Bool()
+      val rid = in Bits (4 bits)
+      val rdata = in Bits (32 bits)
+      val rresp = in Bits (2 bits)
+      val rlast = in Bool()
+      val rvalid = in Bool()
+      val awready = in Bool()
+      val wready = in Bool()
+      val bid = in Bits (4 bits)
+      val bresp = in Bits (2 bits)
+      val bvalid = in Bool()
+      val inst_rd_req = in Bool()
+      val inst_rd_type = in Bits (3 bits)
+      val inst_rd_addr = in Bits (32 bits)
+      val inst_wr_req = in Bool()
+      val inst_wr_type = in Bits (3 bits)
+      val inst_wr_addr = in Bits (32 bits)
+      val inst_wr_wstrb = in Bits (4 bits)
+      val inst_wr_data = in Bits (128 bits)
+      val data_rd_req = in Bool()
+      val data_rd_type = in Bits (3 bits)
+      val data_rd_addr = in Bits (32 bits)
+      val data_wr_req = in Bool()
+      val data_wr_type = in Bits (3 bits)
+      val data_wr_addr = in Bits (32 bits)
+      val data_wr_wstrb = in Bits (4 bits)
+      val data_wr_data = in Bits (128 bits)
+    }
 
-    val rid    = in Bits (4 bits)
-    val rdata  = in Bits (32 bits)
-    val rresp  = in Bits (2 bits)
-    val rlast  = in Bool()
-    val rvalid = in Bool()
-    val rready = out Bool()
-
-    val awid    = out Bits (4 bits)
-    val awaddr  = out Bits (32 bits)
-    val awlen   = out Bits (8 bits)
-    val awsize  = out Bits (3 bits)
-    val awburst = out Bits (2 bits)
-    val awlock  = out Bits (2 bits)
-    val awcache = out Bits (4 bits)
-    val awprot  = out Bits (3 bits)
-    val awvalid = out Bool()
-    val awready = in Bool()
-
-    val wid    = out Bits (4 bits)
-    val wdata  = out Bits (32 bits)
-    val wstrb  = out Bits (4 bits)
-    val wlast  = out Bool()
-    val wvalid = out Bool()
-    val wready = in Bool()
-
-    val bid    = in Bits (4 bits)
-    val bresp  = in Bits (2 bits)
-    val bvalid = in Bool()
-    val bready = out Bool()
-
-    // cache sign
-    val inst_rd_req    = in Bool()
-    val inst_rd_type   = in Bits (3 bits)
-    val inst_rd_addr   = in Bits (32 bits)
-    val inst_rd_rdy    = out Bool()
-    val inst_ret_valid = out Bool()
-    val inst_ret_last  = out Bool()
-    val inst_ret_data  = out Bits (32 bits)
-    val inst_wr_req    = in Bool()
-    val inst_wr_type   = in Bits (3 bits)
-    val inst_wr_addr   = in Bits (32 bits)
-    val inst_wr_wstrb  = in Bits (4 bits)
-    val inst_wr_data   = in Bits (128 bits)
-    val inst_wr_rdy    = out Bool()
-
-    val data_rd_req    = in Bool()
-    val data_rd_type   = in Bits (3 bits)
-    val data_rd_addr   = in Bits (32 bits)
-    val data_rd_rdy    = out Bool()
-    val data_ret_valid = out Bool()
-    val data_ret_last  = out Bool()
-    val data_ret_data  = out Bits (32 bits)
-    val data_wr_req    = in Bool()
-    val data_wr_type   = in Bits (3 bits)
-    val data_wr_addr   = in Bits (32 bits)
-    val data_wr_wstrb  = in Bits (4 bits)
-    val data_wr_data   = in Bits (128 bits)
-    val data_wr_rdy    = out Bool()
-
-    val write_buffer_empty = out Bool()
+    val output = new Bundle {
+      val arid = out Bits (4 bits)
+      val araddr = out Bits (32 bits)
+      val arlen = out Bits (8 bits)
+      val arsize = out Bits (3 bits)
+      val arburst = out Bits (2 bits)
+      val arlock = out Bits (2 bits)
+      val arcache = out Bits (4 bits)
+      val arprot = out Bits (3 bits)
+      val arvalid = out Bool()
+      val rready = out Bool()
+      val awid = out Bits (4 bits)
+      val awaddr = out Bits (32 bits)
+      val awlen = out Bits (8 bits)
+      val awsize = out Bits (3 bits)
+      val awburst = out Bits (2 bits)
+      val awlock = out Bits (2 bits)
+      val awcache = out Bits (4 bits)
+      val awprot = out Bits (3 bits)
+      val awvalid = out Bool()
+      val wid = out Bits (4 bits)
+      val wdata = out Bits (32 bits)
+      val wstrb = out Bits (4 bits)
+      val wlast = out Bool()
+      val wvalid = out Bool()
+      val bready = out Bool()
+      val inst_rd_rdy = out Bool()
+      val inst_ret_valid = out Bool()
+      val inst_ret_last = out Bool()
+      val inst_ret_data = out Bits (32 bits)
+      val inst_wr_rdy = out Bool()
+      val data_rd_rdy = out Bool()
+      val data_ret_valid = out Bool()
+      val data_ret_last = out Bool()
+      val data_ret_data = out Bits (32 bits)
+      val data_wr_rdy = out Bool()
+      val write_buffer_empty = out Bool()
+    }
   }
 
   // output registers (reset only where the Verilog resets them)
@@ -101,35 +97,35 @@ case class AxiBridge() extends Component {
   // AXI read data channel is always ready after reset.
   rready.allowUnsetRegToAvoidLatch
 
-  io.arid    := arid
-  io.araddr  := araddr
-  io.arlen   := arlen
-  io.arsize  := arsize
-  io.arvalid := arvalid
-  io.rready  := rready
-  io.awaddr  := awaddr
-  io.awlen   := awlen
-  io.awsize  := awsize
-  io.awvalid := awvalid
-  io.wdata   := wdata
-  io.wstrb   := wstrb
-  io.wlast   := wlast
-  io.wvalid  := wvalid
-  io.bready  := bready
+  io.output.arid    := arid
+  io.output.araddr  := araddr
+  io.output.arlen   := arlen
+  io.output.arsize  := arsize
+  io.output.arvalid := arvalid
+  io.output.rready  := rready
+  io.output.awaddr  := awaddr
+  io.output.awlen   := awlen
+  io.output.awsize  := awsize
+  io.output.awvalid := awvalid
+  io.output.wdata   := wdata
+  io.output.wstrb   := wstrb
+  io.output.wlast   := wlast
+  io.output.wvalid  := wvalid
+  io.output.bready  := bready
 
   // fixed signal
-  io.arburst := B(1, 2 bits)
-  io.arlock  := B(0, 2 bits)
-  io.arcache := B(0, 4 bits)
-  io.arprot  := B(0, 3 bits)
-  io.awid    := B(1, 4 bits)
-  io.awburst := B(1, 2 bits)
-  io.awlock  := B(0, 2 bits)
-  io.awcache := B(0, 4 bits)
-  io.awprot  := B(0, 3 bits)
-  io.wid     := B(1, 4 bits)
+  io.output.arburst := B(1, 2 bits)
+  io.output.arlock  := B(0, 2 bits)
+  io.output.arcache := B(0, 4 bits)
+  io.output.arprot  := B(0, 3 bits)
+  io.output.awid    := B(1, 4 bits)
+  io.output.awburst := B(1, 2 bits)
+  io.output.awlock  := B(0, 2 bits)
+  io.output.awcache := B(0, 4 bits)
+  io.output.awprot  := B(0, 3 bits)
+  io.output.wid     := B(1, 4 bits)
 
-  io.inst_wr_rdy := True
+  io.output.inst_wr_rdy := True
 
   // state encodings (literal, as in the Verilog)
   val read_requst_empty     = B(0, 1 bits)
@@ -155,47 +151,47 @@ case class AxiBridge() extends Component {
 
   val rd_requst_state_is_empty = read_requst_state === read_requst_empty
   val rd_requst_can_receive =
-    rd_requst_state_is_empty && !(write_wait_enable && !(io.bvalid && bready))
+    rd_requst_state_is_empty && !(write_wait_enable && !(io.input.bvalid && bready))
 
-  io.write_buffer_empty := (write_buffer_num === B(0, 3 bits)) && !write_wait_enable
+  io.output.write_buffer_empty := (write_buffer_num === B(0, 3 bits)) && !write_wait_enable
 
-  io.data_rd_rdy := rd_requst_can_receive
-  io.inst_rd_rdy := !io.data_rd_req && rd_requst_can_receive
+  io.output.data_rd_rdy := rd_requst_can_receive
+  io.output.inst_rd_rdy := !io.input.data_rd_req && rd_requst_can_receive
 
   // read type must be cache line
-  val data_rd_cache_line = io.data_rd_type === B"3'b100"
-  val data_real_rd_size  = Mux(data_rd_cache_line, B"3'b010", io.data_rd_type)
+  val data_rd_cache_line = io.input.data_rd_type === B"3'b100"
+  val data_real_rd_size  = Mux(data_rd_cache_line, B"3'b010", io.input.data_rd_type)
   val data_real_rd_len   = Mux(data_rd_cache_line, B(3, 8 bits), B(0, 8 bits))
 
-  val inst_rd_cache_line = io.inst_rd_type === B"3'b100"
-  val inst_real_rd_size  = Mux(inst_rd_cache_line, B"3'b010", io.inst_rd_type)
+  val inst_rd_cache_line = io.input.inst_rd_type === B"3'b100"
+  val inst_real_rd_size  = Mux(inst_rd_cache_line, B"3'b010", io.input.inst_rd_type)
   val inst_real_rd_len   = Mux(inst_rd_cache_line, B(3, 8 bits), B(0, 8 bits))
 
   // write size can be special
-  val data_wr_cache_line = io.data_wr_type === B"3'b100"
-  val data_real_wr_size  = Mux(data_wr_cache_line, B"3'b010", io.data_wr_type)
+  val data_wr_cache_line = io.input.data_wr_type === B"3'b100"
+  val data_real_wr_size  = Mux(data_wr_cache_line, B"3'b010", io.input.data_wr_type)
   val data_real_wr_len   = Mux(data_wr_cache_line, B(3, 8 bits), B(0, 8 bits))
 
-  io.inst_ret_valid := !io.rid(0) && io.rvalid
-  io.inst_ret_last  := !io.rid(0) && io.rlast
-  io.inst_ret_data  := io.rdata // this signal needed buffer???
-  io.data_ret_valid := io.rid(0) && io.rvalid
-  io.data_ret_last  := io.rid(0) && io.rlast
-  io.data_ret_data  := io.rdata
+  io.output.inst_ret_valid := !io.input.rid(0) && io.input.rvalid
+  io.output.inst_ret_last  := !io.input.rid(0) && io.input.rlast
+  io.output.inst_ret_data  := io.input.rdata // this signal needed buffer???
+  io.output.data_ret_valid := io.input.rid(0) && io.input.rvalid
+  io.output.data_ret_last  := io.input.rid(0) && io.input.rlast
+  io.output.data_ret_data  := io.input.rdata
 
-  io.data_wr_rdy := write_requst_state === write_request_empty
+  io.output.data_wr_rdy := write_requst_state === write_request_empty
 
   val write_buffer_last = write_buffer_num === B(1, 3 bits)
 
   // read request state machine
   switch(read_requst_state) {
     is(read_requst_empty) {
-      when(io.data_rd_req) {
+      when(io.input.data_rd_req) {
         when(write_wait_enable) {
-          when(io.bvalid && bready) { // when wait write back, stop send read request. easiest way.
+          when(io.input.bvalid && bready) { // when wait write back, stop send read request. easiest way.
             read_requst_state := read_requst_ready
             arid    := B(1, 4 bits)
-            araddr  := io.data_rd_addr
+            araddr  := io.input.data_rd_addr
             arsize  := data_real_rd_size
             arlen   := data_real_rd_len
             arvalid := True
@@ -203,17 +199,17 @@ case class AxiBridge() extends Component {
         } otherwise {
           read_requst_state := read_requst_ready
           arid    := B(1, 4 bits)
-          araddr  := io.data_rd_addr
+          araddr  := io.input.data_rd_addr
           arsize  := data_real_rd_size
           arlen   := data_real_rd_len
           arvalid := True
         }
-      }.elsewhen(io.inst_rd_req) {
+      }.elsewhen(io.input.inst_rd_req) {
         when(write_wait_enable) {
-          when(io.bvalid && bready) {
+          when(io.input.bvalid && bready) {
             read_requst_state := read_requst_ready
             arid    := B(0, 4 bits)
-            araddr  := io.inst_rd_addr
+            araddr  := io.input.inst_rd_addr
             arsize  := inst_real_rd_size
             arlen   := inst_real_rd_len
             arvalid := True
@@ -221,7 +217,7 @@ case class AxiBridge() extends Component {
         } otherwise {
           read_requst_state := read_requst_ready
           arid    := B(0, 4 bits)
-          araddr  := io.inst_rd_addr
+          araddr  := io.input.inst_rd_addr
           arsize  := inst_real_rd_size
           arlen   := inst_real_rd_len
           arvalid := True
@@ -229,10 +225,10 @@ case class AxiBridge() extends Component {
       }
     }
     is(read_requst_ready) {
-      when(io.arready && arid(0)) {
+      when(io.input.arready && arid(0)) {
         read_requst_state := read_requst_empty
         arvalid := False
-      }.elsewhen(io.arready && !arid(0)) {
+      }.elsewhen(io.input.arready && !arid(0)) {
         read_requst_state := read_requst_empty
         arvalid := False
       }
@@ -242,12 +238,12 @@ case class AxiBridge() extends Component {
   // read respond state machine
   switch(read_respond_state) {
     is(read_respond_empty) {
-      when(io.rvalid && rready) {
+      when(io.input.rvalid && rready) {
         read_respond_state := read_respond_transfer
       }
     }
     is(read_respond_transfer) {
-      when(io.rlast && io.rvalid) {
+      when(io.input.rlast && io.input.rvalid) {
         read_respond_state := read_respond_empty
       }
     }
@@ -256,18 +252,18 @@ case class AxiBridge() extends Component {
   // write request state machine
   switch(write_requst_state) {
     is(write_request_empty) {
-      when(io.data_wr_req) {
+      when(io.input.data_wr_req) {
         write_requst_state := write_data_wait
-        awaddr  := io.data_wr_addr
+        awaddr  := io.input.data_wr_addr
         awsize  := data_real_wr_size
         awlen   := data_real_wr_len
         awvalid := True
-        wdata   := io.data_wr_data(31 downto 0) // from write 128 bit buffer
-        wstrb   := io.data_wr_wstrb
+        wdata   := io.input.data_wr_data(31 downto 0) // from write 128 bit buffer
+        wstrb   := io.input.data_wr_wstrb
 
-        write_buffer_data := B(0, 32 bits) ## io.data_wr_data(127 downto 32)
+        write_buffer_data := B(0, 32 bits) ## io.input.data_wr_data(127 downto 32)
 
-        when(io.data_wr_type === B"3'b100") {
+        when(io.input.data_wr_type === B"3'b100") {
           write_buffer_num := B"3'b011"
         } otherwise {
           write_buffer_num := B(0, 3 bits)
@@ -276,14 +272,14 @@ case class AxiBridge() extends Component {
       }
     }
     is(write_data_wait) {
-      when(io.awready) {
+      when(io.input.awready) {
         write_requst_state := write_data_transform
         awvalid := False
         wvalid  := True
       }
     }
     is(write_data_transform) {
-      when(io.wready) {
+      when(io.input.wready) {
         when(wlast) {
           write_requst_state := write_wait_b
           wvalid := False
@@ -304,7 +300,7 @@ case class AxiBridge() extends Component {
       }
     }
     is(write_wait_b) {
-      when(io.bvalid && bready) {
+      when(io.input.bvalid && bready) {
         write_requst_state := write_request_empty
         bready := False
       }
@@ -314,3 +310,4 @@ case class AxiBridge() extends Component {
     }
   }
 }
+

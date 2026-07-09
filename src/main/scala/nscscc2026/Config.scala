@@ -25,34 +25,35 @@ object GenerateVerilog extends App {
 }
 
 object DifftestVerilogGuard {
-  private val beginMarker = "  DifftestInstrCommit core_difftestInstrCommit ("
-  private val endMarker   = "  DifftestGRegState core_difftestGRegState ("
+  private val beginMarker = raw"(?m)^  DifftestInstrCommit\s+\S+\s+\(".r
+  private val endMarker   = raw"(?m)^  DifftestGRegState\s+\S+\s+\(".r
   private val guardBegin  = "`ifdef DIFFTEST_EN"
   private val guardEnd    = "`endif"
 
   def wrap(path: Path): Unit = {
     val text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8)
-    if (text.contains(s"$guardBegin\n$beginMarker")) {
-      return
-    }
 
-    val begin = text.indexOf(beginMarker)
+    val begin = beginMarker.findFirstMatchIn(text).map(_.start).getOrElse(-1)
     require(begin >= 0, s"Cannot find difftest instance block begin in $path")
 
-    val lastInstance = text.indexOf(endMarker, begin)
+    val lastInstance = endMarker.findFirstMatchIn(text.substring(begin)).map(begin + _.start).getOrElse(-1)
     require(lastInstance >= 0, s"Cannot find difftest instance block end in $path")
 
     val end = text.indexOf("\n  );", lastInstance)
     require(end >= 0, s"Cannot find difftest instance terminator in $path")
 
-    val insertEnd = end + "\n  );".length
+    val blockEnd = end + "\n  );".length
+    val prefix = text.substring(0, begin)
+    val suffix = text.substring(blockEnd)
+    val block = text.substring(begin, blockEnd).replaceAll("""(?m)^(\s*)\.input_""", "$1.")
     val updated =
-      text.substring(0, begin) +
-        guardBegin + "\n" +
-        text.substring(begin, insertEnd) +
-        "\n" + guardEnd +
-        text.substring(insertEnd)
+      if (prefix.endsWith(s"$guardBegin\n") && suffix.startsWith(s"\n$guardEnd")) {
+        prefix + block + suffix
+      } else {
+        prefix + guardBegin + "\n" + block + "\n" + guardEnd + suffix
+      }
 
     Files.write(path, updated.getBytes(StandardCharsets.UTF_8))
   }
 }
+

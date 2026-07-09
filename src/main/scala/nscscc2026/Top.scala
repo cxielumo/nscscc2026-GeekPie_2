@@ -2,91 +2,88 @@ package nscscc2026
 
 import spinal.core._
 
-/** SpinalHDL port of openLA500 mycpu_top.v - chiplab core_top interface. */
 case class Top() extends Component {
   setDefinitionName("core_top")
   noIoPrefix()
 
   val io = new Bundle {
-    val aclk    = in  Bool()
-    val aresetn = in  Bool()
-    val intrpt  = in  Bits(8 bits)
+    val input = new Bundle {
+      val aclk = in Bool()
+      val aresetn = in Bool()
+      val intrpt = in Bits(8 bits)
+      val arready = in Bool()
+      val rid = in Bits(4 bits)
+      val rdata = in Bits(32 bits)
+      val rresp = in Bits(2 bits)
+      val rlast = in Bool()
+      val rvalid = in Bool()
+      val awready = in Bool()
+      val wready = in Bool()
+      val bid = in Bits(4 bits)
+      val bresp = in Bits(2 bits)
+      val bvalid = in Bool()
+      val break_point = in Bool()
+      val infor_flag = in Bool()
+      val reg_num = in Bits(5 bits)
+    }
 
-    val arid    = out Bits(4 bits)
-    val araddr  = out Bits(32 bits)
-    val arlen   = out Bits(8 bits)
-    val arsize  = out Bits(3 bits)
-    val arburst = out Bits(2 bits)
-    val arlock  = out Bits(2 bits)
-    val arcache = out Bits(4 bits)
-    val arprot  = out Bits(3 bits)
-    val arvalid = out Bool()
-    val arready = in  Bool()
-
-    val rid    = in  Bits(4 bits)
-    val rdata  = in  Bits(32 bits)
-    val rresp  = in  Bits(2 bits)
-    val rlast  = in  Bool()
-    val rvalid = in  Bool()
-    val rready = out Bool()
-
-    val awid    = out Bits(4 bits)
-    val awaddr  = out Bits(32 bits)
-    val awlen   = out Bits(8 bits)
-    val awsize  = out Bits(3 bits)
-    val awburst = out Bits(2 bits)
-    val awlock  = out Bits(2 bits)
-    val awcache = out Bits(4 bits)
-    val awprot  = out Bits(3 bits)
-    val awvalid = out Bool()
-    val awready = in  Bool()
-
-    val wid    = out Bits(4 bits)
-    val wdata  = out Bits(32 bits)
-    val wstrb  = out Bits(4 bits)
-    val wlast  = out Bool()
-    val wvalid = out Bool()
-    val wready = in  Bool()
-
-    val bid    = in  Bits(4 bits)
-    val bresp  = in  Bits(2 bits)
-    val bvalid = in  Bool()
-    val bready = out Bool()
-
-    val break_point = in  Bool()
-    val infor_flag  = in  Bool()
-    val reg_num     = in  Bits(5 bits)
-    val wb_valid    = out Bool()
-    val rf_rdata    = out Bits(32 bits)
-
-    val debug0_wb_pc       = out Bits(32 bits)
-    val debug0_wb_rf_wen   = out Bits(4 bits)
-    val debug0_wb_rf_wnum  = out Bits(5 bits)
-    val debug0_wb_rf_wdata = out Bits(32 bits)
-    val debug0_wb_inst     = out Bits(32 bits)
-    val debug1_wb_pc       = out Bits(32 bits)
-    val debug1_wb_rf_wen   = out Bits(4 bits)
-    val debug1_wb_rf_wnum  = out Bits(5 bits)
-    val debug1_wb_rf_wdata = out Bits(32 bits)
-    val debug1_wb_inst     = out Bits(32 bits)
+    val output = new Bundle {
+      val arid = out Bits(4 bits)
+      val araddr = out Bits(32 bits)
+      val arlen = out Bits(8 bits)
+      val arsize = out Bits(3 bits)
+      val arburst = out Bits(2 bits)
+      val arlock = out Bits(2 bits)
+      val arcache = out Bits(4 bits)
+      val arprot = out Bits(3 bits)
+      val arvalid = out Bool()
+      val rready = out Bool()
+      val awid = out Bits(4 bits)
+      val awaddr = out Bits(32 bits)
+      val awlen = out Bits(8 bits)
+      val awsize = out Bits(3 bits)
+      val awburst = out Bits(2 bits)
+      val awlock = out Bits(2 bits)
+      val awcache = out Bits(4 bits)
+      val awprot = out Bits(3 bits)
+      val awvalid = out Bool()
+      val wid = out Bits(4 bits)
+      val wdata = out Bits(32 bits)
+      val wstrb = out Bits(4 bits)
+      val wlast = out Bool()
+      val wvalid = out Bool()
+      val bready = out Bool()
+      val wb_valid = out Bool()
+      val rf_rdata = out Bits(32 bits)
+      val debug0_wb_pc = out Bits(32 bits)
+      val debug0_wb_rf_wen = out Bits(4 bits)
+      val debug0_wb_rf_wnum = out Bits(5 bits)
+      val debug0_wb_rf_wdata = out Bits(32 bits)
+      val debug0_wb_inst = out Bits(32 bits)
+      val debug1_wb_pc = out Bits(32 bits)
+      val debug1_wb_rf_wen = out Bits(4 bits)
+      val debug1_wb_rf_wnum = out Bits(5 bits)
+      val debug1_wb_rf_wdata = out Bits(32 bits)
+      val debug1_wb_inst = out Bits(32 bits)
+    }
   }
 
   // mycpu_top.v: reg reset; always @(posedge aclk) reset <= ~aresetn;
   val rawCd = ClockDomain(
-    clock = io.aclk,
-    config = ClockDomainConfig(clockEdge = RISING, resetKind = BOOT)
+  clock = io.input.aclk,
+  config = ClockDomainConfig(clockEdge = RISING, resetKind = BOOT)
   )
   val resetGen = new ClockingArea(rawCd) {
-    val reset = RegNext(!io.aresetn)
+    val reset = RegNext(!io.input.aresetn)
   }
   val cpuCd = ClockDomain(
-    clock = io.aclk,
-    reset = resetGen.reset,
-    config = ClockDomainConfig(
-      clockEdge = RISING,
-      resetKind = SYNC,
-      resetActiveLevel = HIGH
-    )
+  clock = io.input.aclk,
+  reset = resetGen.reset,
+  config = ClockDomainConfig(
+  clockEdge = RISING,
+  resetKind = SYNC,
+  resetActiveLevel = HIGH
+  )
   )
 
   val core = new ClockingArea(cpuCd) {
@@ -106,555 +103,796 @@ case class Top() extends Component {
     val perf_counter = PerfCounter()
 
     // ------------------------------------------------------------------ IF
-    if_stage.io.id_allowin      := id_stage.io.id_allowin
-    if_stage.io.br_bus          := exe_stage.io.br_bus
-    if_stage.io.excp_flush      := wb_stage.io.excp_flush
-    if_stage.io.ertn_flush      := wb_stage.io.ertn_flush
-    if_stage.io.refetch_flush   := wb_stage.io.refetch_flush
-    if_stage.io.icacop_flush    := wb_stage.io.icacop_flush
-    if_stage.io.wb_pc           := wb_stage.io.csr_era
-    if_stage.io.csr_eentry      := u_csr.io.eentry_out
-    if_stage.io.csr_era         := u_csr.io.era_out
-    if_stage.io.excp_tlbrefill  := wb_stage.io.excp_tlbrefill
-    if_stage.io.csr_tlbrentry   := u_csr.io.tlbrentry_out
-    if_stage.io.has_int         := u_csr.io.has_int
-    if_stage.io.idle_flush      := wb_stage.io.idle_flush
-    if_stage.io.inst_addr_ok    := icache.io.addr_ok
-    if_stage.io.inst_data_ok    := icache.io.data_ok
-    if_stage.io.icache_miss     := icache.io.cache_miss
-    if_stage.io.inst_rdata      := icache.io.rdata
-    if_stage.io.inst_rdata_next := icache.io.rdata_next
-    if_stage.io.inst_rdata_next_valid := icache.io.rdata_next_valid
-    if_stage.io.csr_pg          := u_csr.io.pg_out
-    if_stage.io.csr_da          := u_csr.io.da_out
-    if_stage.io.csr_dmw0        := u_csr.io.dmw0_out
-    if_stage.io.csr_dmw1        := u_csr.io.dmw1_out
-    if_stage.io.csr_plv         := u_csr.io.plv_out
-    if_stage.io.csr_datf        := u_csr.io.datf_out
-    if_stage.io.disable_cache   := u_csr.io.disable_cache_out
-    if_stage.io.btb_ret_pc      := btb.io.ret_pc
-    if_stage.io.btb_taken       := btb.io.taken
-    if_stage.io.btb_en          := btb.io.ret_en
-    if_stage.io.btb_index       := btb.io.ret_index
-    if_stage.io.inst_tlb_found  := addr_trans.io.inst_tlb_found
-    if_stage.io.inst_tlb_v      := addr_trans.io.inst_tlb_v
-    if_stage.io.inst_tlb_d      := addr_trans.io.inst_tlb_d
-    if_stage.io.inst_tlb_mat    := addr_trans.io.inst_tlb_mat
-    if_stage.io.inst_tlb_plv    := addr_trans.io.inst_tlb_plv
+    val ifConnect = new Area {
+      if_stage.io.input.id_allowin      := id_stage.io.output.id_allowin
+      if_stage.io.input.br_bus          := exe_stage.io.output.br_bus
+      if_stage.io.input.excp_flush      := wb_stage.io.output.excp_flush
+      if_stage.io.input.ertn_flush      := wb_stage.io.output.ertn_flush
+      if_stage.io.input.refetch_flush   := wb_stage.io.output.refetch_flush
+      if_stage.io.input.icacop_flush    := wb_stage.io.output.icacop_flush
+      if_stage.io.input.wb_pc           := wb_stage.io.output.csr_era
+      if_stage.io.input.csr_eentry      := u_csr.io.output.eentry_out
+      if_stage.io.input.csr_era         := u_csr.io.output.era_out
+      if_stage.io.input.excp_tlbrefill  := wb_stage.io.output.excp_tlbrefill
+      if_stage.io.input.csr_tlbrentry   := u_csr.io.output.tlbrentry_out
+      if_stage.io.input.has_int         := u_csr.io.output.has_int
+      if_stage.io.input.idle_flush      := wb_stage.io.output.idle_flush
+      if_stage.io.input.inst_addr_ok    := icache.io.output.addr_ok
+      if_stage.io.input.inst_data_ok    := icache.io.output.data_ok
+      if_stage.io.input.icache_miss     := icache.io.output.cache_miss
+      if_stage.io.input.inst_rdata      := icache.io.output.rdata
+      if_stage.io.input.inst_rdata_next := icache.io.output.rdata_next
+      if_stage.io.input.inst_rdata_next_valid := icache.io.output.rdata_next_valid
+      if_stage.io.input.csr_pg          := u_csr.io.output.pg_out
+      if_stage.io.input.csr_da          := u_csr.io.output.da_out
+      if_stage.io.input.csr_dmw0        := u_csr.io.output.dmw0_out
+      if_stage.io.input.csr_dmw1        := u_csr.io.output.dmw1_out
+      if_stage.io.input.csr_plv         := u_csr.io.output.plv_out
+      if_stage.io.input.csr_datf        := u_csr.io.output.datf_out
+      if_stage.io.input.disable_cache   := u_csr.io.output.disable_cache_out
+      if_stage.io.input.btb_ret_pc      := btb.io.output.ret_pc
+      if_stage.io.input.btb_taken       := btb.io.output.taken
+      if_stage.io.input.btb_en          := btb.io.output.ret_en
+      if_stage.io.input.btb_index       := btb.io.output.ret_index
+      if_stage.io.input.inst_tlb_found  := addr_trans.io.output.inst_tlb_found
+      if_stage.io.input.inst_tlb_v      := addr_trans.io.output.inst_tlb_v
+      if_stage.io.input.inst_tlb_d      := addr_trans.io.output.inst_tlb_d
+      if_stage.io.input.inst_tlb_mat    := addr_trans.io.output.inst_tlb_mat
+      if_stage.io.input.inst_tlb_plv    := addr_trans.io.output.inst_tlb_plv
 
-    // ------------------------------------------------------------------ ID
-    id_stage.io.exe_allowin           := exe_stage.io.exe_allowin
-    id_stage.io.br_flush             := exe_stage.io.br_bus(32)
-    id_stage.io.if_to_id_valid       := if_stage.io.if_to_id_valid
-    id_stage.io.if_to_id_bus         := if_stage.io.if_to_id_bus
-    id_stage.io.exe_to_id_forward_bus := exe_stage.io.exe_to_id_forward_bus
-    id_stage.io.mem_to_id_forward_bus := mem_stage.io.mem_to_id_forward_bus
-    id_stage.io.exe_slot1_to_id_forward_bus := exe_stage.io.exe_slot1_to_id_forward_bus
-    id_stage.io.mem_slot1_to_id_forward_bus := mem_stage.io.mem_slot1_to_id_forward_bus
-    id_stage.io.excp_flush           := wb_stage.io.excp_flush
-    id_stage.io.ertn_flush           := wb_stage.io.ertn_flush
-    id_stage.io.refetch_flush        := wb_stage.io.refetch_flush
-    id_stage.io.icacop_flush         := wb_stage.io.icacop_flush
-    id_stage.io.idle_flush           := wb_stage.io.idle_flush
-    id_stage.io.exe_tlb_inst_stall    := exe_stage.io.tlb_inst_stall
-    id_stage.io.mem_tlb_inst_stall    := mem_stage.io.tlb_inst_stall
-    id_stage.io.wb_tlb_inst_stall    := wb_stage.io.tlb_inst_stall
-    id_stage.io.has_int              := u_csr.io.has_int
-    id_stage.io.rd_csr_data          := u_csr.io.rd_data
-    id_stage.io.csr_plv              := u_csr.io.plv_out
-    id_stage.io.timer_64             := u_csr.io.timer_64_out
-    id_stage.io.csr_tid              := u_csr.io.tid_out
-    id_stage.io.id_llbit             := u_csr.io.llbit_out
-    id_stage.io.exe_to_id_valid       := exe_stage.io.exe_to_id_valid
-    id_stage.io.mem_to_id_valid       := mem_stage.io.mem_to_id_valid
-    id_stage.io.wb_to_id_valid       := wb_stage.io.wb_to_id_valid
-    id_stage.io.write_buffer_empty   := axi_bridge.io.write_buffer_empty
-    id_stage.io.dcache_empty         := dcache.io.dcache_empty
-    id_stage.io.infor_flag           := io.infor_flag
-    id_stage.io.reg_num              := io.reg_num
-    id_stage.io.wb_to_rf_bus         := wb_stage.io.wb_to_rf_bus
-    id_stage.io.wb_to_rf_bus2        := wb_stage.io.wb_to_rf_bus2
-
-    // ------------------------------------------------------------------ EX
-    exe_stage.io.mem_allowin     := mem_stage.io.mem_allowin
-    exe_stage.io.id_to_exe_valid := id_stage.io.id_to_exe_valid
-    exe_stage.io.id_to_exe_bus   := id_stage.io.id_to_exe_bus
-    exe_stage.io.id_slot1_valid := id_stage.io.id_slot1_issue_valid
-    exe_stage.io.id_slot1_alu_op := id_stage.io.id_slot1_alu_op
-    exe_stage.io.id_slot1_src1   := id_stage.io.id_slot1_src1
-    exe_stage.io.id_slot1_src2   := id_stage.io.id_slot1_src2
-    exe_stage.io.id_slot1_gr_we  := id_stage.io.id_slot1_gr_we
-    exe_stage.io.id_slot1_dest   := id_stage.io.id_slot1_dest
-    exe_stage.io.id_slot1_inst   := id_stage.io.id_slot1_inst
-    exe_stage.io.id_slot1_pc     := id_stage.io.id_slot1_pc
-    exe_stage.io.div_complete   := u_div.io.complete
-    exe_stage.io.excp_flush     := wb_stage.io.excp_flush
-    exe_stage.io.ertn_flush     := wb_stage.io.ertn_flush
-    exe_stage.io.refetch_flush  := wb_stage.io.refetch_flush
-    exe_stage.io.icacop_flush   := wb_stage.io.icacop_flush
-    exe_stage.io.idle_flush     := wb_stage.io.idle_flush
-    exe_stage.io.icache_unbusy  := icache.io.icache_unbusy
-    exe_stage.io.data_addr_ok   := dcache.io.addr_ok
-    exe_stage.io.csr_vppn       := u_csr.io.vppn_out
-    exe_stage.io.mem_wr_tlbehi   := mem_stage.io.mem_wr_tlbehi
-    exe_stage.io.mem_flush       := mem_stage.io.mem_flush
-
-    u_div.io.div        := exe_stage.io.exe_div_enable
-    u_div.io.div_signed := exe_stage.io.exe_mul_div_sign
-    u_div.io.x          := exe_stage.io.exe_rj_value
-    u_div.io.y          := exe_stage.io.exe_rkd_value
-
-    u_mul.io.mul_signed := exe_stage.io.exe_mul_div_sign
-    u_mul.io.x          := exe_stage.io.exe_rj_value
-    u_mul.io.y          := exe_stage.io.exe_rkd_value
-
-    // ----------------------------------------------------------------- MEM
-    mem_stage.io.wb_allowin          := wb_stage.io.wb_allowin
-    mem_stage.io.exe_to_mem_valid      := exe_stage.io.exe_to_mem_valid
-    mem_stage.io.exe_to_mem_bus        := exe_stage.io.exe_to_mem_bus
-    mem_stage.io.exe_slot1_to_mem_bus  := exe_stage.io.exe_slot1_to_mem_bus
-    mem_stage.io.div_result          := u_div.io.s
-    mem_stage.io.mod_result          := u_div.io.r
-    mem_stage.io.mul_result          := u_mul.io.result
-    mem_stage.io.excp_flush          := wb_stage.io.excp_flush
-    mem_stage.io.ertn_flush          := wb_stage.io.ertn_flush
-    mem_stage.io.refetch_flush       := wb_stage.io.refetch_flush
-    mem_stage.io.icacop_flush        := wb_stage.io.icacop_flush
-    mem_stage.io.idle_flush          := wb_stage.io.idle_flush
-    mem_stage.io.data_data_ok        := dcache.io.data_ok
-    mem_stage.io.dcache_miss         := dcache.io.cache_miss
-    mem_stage.io.data_rdata          := dcache.io.rdata
-    mem_stage.io.csr_pg              := u_csr.io.pg_out
-    mem_stage.io.csr_da              := u_csr.io.da_out
-    mem_stage.io.csr_dmw0            := u_csr.io.dmw0_out
-    mem_stage.io.csr_dmw1            := u_csr.io.dmw1_out
-    mem_stage.io.csr_plv             := u_csr.io.plv_out
-    mem_stage.io.csr_datm            := u_csr.io.datm_out
-    mem_stage.io.disable_cache       := u_csr.io.disable_cache_out
-    mem_stage.io.lladdr              := u_csr.io.lladdr_out
-    mem_stage.io.data_index_diff     := addr_trans.io.data_index
-    mem_stage.io.data_tag_diff       := addr_trans.io.data_tag
-    mem_stage.io.data_offset_diff    := addr_trans.io.data_offset
-    mem_stage.io.data_tlb_found      := addr_trans.io.data_tlb_found
-    mem_stage.io.data_tlb_index      := addr_trans.io.data_tlb_index
-    mem_stage.io.data_tlb_v          := addr_trans.io.data_tlb_v
-    mem_stage.io.data_tlb_d          := addr_trans.io.data_tlb_d
-    mem_stage.io.data_tlb_mat        := addr_trans.io.data_tlb_mat
-    mem_stage.io.data_tlb_plv        := addr_trans.io.data_tlb_plv
-    mem_stage.io.data_tlb_ppn        := addr_trans.io.data_tag
-
-    // ------------------------------------------------------------------ WB
-    wb_stage.io.mem_to_wb_valid    := mem_stage.io.mem_to_wb_valid
-    wb_stage.io.mem_to_wb_bus      := mem_stage.io.mem_to_wb_bus
-    wb_stage.io.mem_slot1_to_wb_bus := mem_stage.io.mem_slot1_to_wb_bus
-    wb_stage.io.debug_break_point := io.break_point
-
-    // ----------------------------------------------------------------- CSR
-    u_csr.io.rd_addr        := id_stage.io.rd_csr_addr
-    u_csr.io.csr_wr_en      := wb_stage.io.csr_wr_en
-    u_csr.io.wr_addr        := wb_stage.io.wr_csr_addr
-    u_csr.io.wr_data        := wb_stage.io.wr_csr_data
-    u_csr.io.interrupt      := io.intrpt
-    u_csr.io.excp_flush     := wb_stage.io.excp_flush
-    u_csr.io.ertn_flush     := wb_stage.io.ertn_flush
-    u_csr.io.era_in         := wb_stage.io.csr_era
-    u_csr.io.esubcode_in    := wb_stage.io.csr_esubcode
-    u_csr.io.ecode_in       := wb_stage.io.csr_ecode
-    u_csr.io.va_error_in    := wb_stage.io.va_error
-    u_csr.io.bad_va_in      := wb_stage.io.bad_va
-    u_csr.io.tlbsrch_en     := wb_stage.io.tlbsrch_en
-    u_csr.io.tlbsrch_found  := wb_stage.io.tlbsrch_found
-    u_csr.io.tlbsrch_index  := wb_stage.io.tlbsrch_index
-    u_csr.io.excp_tlbrefill := wb_stage.io.excp_tlbrefill
-    u_csr.io.excp_tlb       := wb_stage.io.excp_tlb
-    u_csr.io.excp_tlb_vppn  := wb_stage.io.excp_tlb_vppn
-    u_csr.io.llbit_in       := wb_stage.io.wb_llbit
-    u_csr.io.llbit_set_in   := wb_stage.io.wb_llbit_set
-    u_csr.io.lladdr_in      := wb_stage.io.wb_lladdr
-    u_csr.io.lladdr_set_in  := wb_stage.io.wb_lladdr_set
-    u_csr.io.tlbrd_en       := wb_stage.io.tlbrd_en
-    u_csr.io.tlbehi_in      := addr_trans.io.tlbehi_out
-    u_csr.io.tlbelo0_in     := addr_trans.io.tlbelo0_out
-    u_csr.io.tlbelo1_in     := addr_trans.io.tlbelo1_out
-    u_csr.io.tlbidx_in      := addr_trans.io.tlbidx_out
-    u_csr.io.asid_in        := addr_trans.io.asid_out
-
-    // ---------------------------------------------------------- addr trans
-    addr_trans.io.asid               := u_csr.io.asid_out
-    addr_trans.io.inst_addr_trans_en := if_stage.io.inst_addr_trans_en
-    addr_trans.io.data_addr_trans_en := mem_stage.io.data_addr_trans_en
-    addr_trans.io.inst_fetch         := if_stage.io.fetch_en
-    addr_trans.io.inst_vaddr         := if_stage.io.inst_addr
-    addr_trans.io.inst_dmw0_en       := if_stage.io.dmw0_en
-    addr_trans.io.inst_dmw1_en       := if_stage.io.dmw1_en
-    addr_trans.io.data_fetch         := exe_stage.io.data_fetch
-    addr_trans.io.data_vaddr         := exe_stage.io.data_addr
-    addr_trans.io.data_dmw0_en       := mem_stage.io.dmw0_en
-    addr_trans.io.data_dmw1_en       := mem_stage.io.dmw1_en
-    addr_trans.io.cacop_op_mode_di   := mem_stage.io.cacop_op_mode_di
-    addr_trans.io.tlbfill_en         := wb_stage.io.tlbfill_en
-    addr_trans.io.tlbwr_en           := wb_stage.io.tlbwr_en
-    addr_trans.io.rand_index         := u_csr.io.rand_index
-    addr_trans.io.tlbehi_in          := u_csr.io.tlbehi_out
-    addr_trans.io.tlbelo0_in         := u_csr.io.tlbelo0_out
-    addr_trans.io.tlbelo1_in         := u_csr.io.tlbelo1_out
-    addr_trans.io.tlbidx_in          := u_csr.io.tlbidx_out
-    addr_trans.io.ecode_in           := u_csr.io.ecode_out
-    addr_trans.io.invtlb_en          := wb_stage.io.invtlb_en
-    addr_trans.io.invtlb_asid        := wb_stage.io.invtlb_asid
-    addr_trans.io.invtlb_vpn         := wb_stage.io.invtlb_vpn
-    addr_trans.io.invtlb_op          := wb_stage.io.invtlb_op
-    addr_trans.io.csr_dmw0           := u_csr.io.dmw0_out
-    addr_trans.io.csr_dmw1           := u_csr.io.dmw1_out
-    addr_trans.io.csr_da             := u_csr.io.da_out
-    addr_trans.io.csr_pg             := u_csr.io.pg_out
-
-    // -------------------------------------------------------------- icache
-    icache.io.valid                := if_stage.io.inst_valid
-    icache.io.op                   := if_stage.io.inst_op
-    icache.io.index                := addr_trans.io.inst_index
-    icache.io.tag                  := addr_trans.io.inst_tag
-    icache.io.offset               := addr_trans.io.inst_offset
-    icache.io.wstrb                := if_stage.io.inst_wstrb
-    icache.io.wdata                := if_stage.io.inst_wdata
-    icache.io.uncache_en           := if_stage.io.inst_uncache_en
-    icache.io.icacop_op_en         := exe_stage.io.icacop_op_en
-    icache.io.cacop_op_mode        := exe_stage.io.cacop_op_mode
-    icache.io.cacop_op_addr_index  := addr_trans.io.data_index
-    icache.io.cacop_op_addr_tag    := addr_trans.io.data_tag
-    icache.io.cacop_op_addr_offset := addr_trans.io.data_offset
-    icache.io.tlb_excp_cancel_req  := if_stage.io.tlb_excp_cancel_req
-    icache.io.rd_rdy               := axi_bridge.io.inst_rd_rdy
-    icache.io.ret_valid            := axi_bridge.io.inst_ret_valid
-    icache.io.ret_last             := axi_bridge.io.inst_ret_last
-    icache.io.ret_data             := axi_bridge.io.inst_ret_data
-    icache.io.wr_rdy               := axi_bridge.io.inst_wr_rdy
-
-    // -------------------------------------------------------------- dcache
-    dcache.io.valid               := exe_stage.io.data_valid
-    dcache.io.op                  := exe_stage.io.data_op
-    dcache.io.size                := exe_stage.io.data_size
-    dcache.io.index               := addr_trans.io.data_index
-    dcache.io.tag                 := addr_trans.io.data_tag
-    dcache.io.offset              := addr_trans.io.data_offset
-    dcache.io.wstrb               := exe_stage.io.data_wstrb
-    dcache.io.wdata               := exe_stage.io.data_wdata
-    dcache.io.uncache_en          := mem_stage.io.data_uncache_en
-    dcache.io.dcacop_op_en        := exe_stage.io.dcacop_op_en
-    dcache.io.cacop_op_mode       := exe_stage.io.cacop_op_mode
-    dcache.io.preld_hint          := exe_stage.io.preld_hint
-    dcache.io.preld_en            := exe_stage.io.preld_en
-    dcache.io.tlb_excp_cancel_req := mem_stage.io.tlb_excp_cancel_req
-    dcache.io.sc_cancel_req       := mem_stage.io.sc_cancel_req
-    dcache.io.rd_rdy              := axi_bridge.io.data_rd_rdy
-    dcache.io.ret_valid           := axi_bridge.io.data_ret_valid
-    dcache.io.ret_last            := axi_bridge.io.data_ret_last
-    dcache.io.ret_data            := axi_bridge.io.data_ret_data
-    dcache.io.wr_rdy              := axi_bridge.io.data_wr_rdy
-
-    // ----------------------------------------------------------------- btb
-    btb.io.fetch_pc      := if_stage.io.fetch_pc
-    btb.io.fetch_en      := if_stage.io.fetch_en
-    btb.io.operate_en    := exe_stage.io.btb_operate_en
-    btb.io.operate_pc    := exe_stage.io.btb_operate_pc
-    btb.io.operate_index := exe_stage.io.btb_operate_index
-    btb.io.pop_ras       := exe_stage.io.btb_pop_ras
-    btb.io.push_ras      := exe_stage.io.btb_push_ras
-    btb.io.add_entry     := exe_stage.io.btb_add_entry
-    btb.io.delete_entry  := exe_stage.io.btb_delete_entry
-    btb.io.pre_error     := exe_stage.io.btb_pre_error
-    btb.io.pre_right     := exe_stage.io.btb_pre_right
-    btb.io.target_error  := exe_stage.io.btb_target_error
-    btb.io.right_orien   := exe_stage.io.btb_right_orien
-    btb.io.right_target  := exe_stage.io.btb_right_target
-
-    // ---------------------------------------------------------- axi bridge
-    axi_bridge.io.arready := io.arready
-    axi_bridge.io.rid     := io.rid
-    axi_bridge.io.rdata   := io.rdata
-    axi_bridge.io.rresp   := io.rresp
-    axi_bridge.io.rlast   := io.rlast
-    axi_bridge.io.rvalid  := io.rvalid
-    axi_bridge.io.awready := io.awready
-    axi_bridge.io.wready  := io.wready
-    axi_bridge.io.bid     := io.bid
-    axi_bridge.io.bresp   := io.bresp
-    axi_bridge.io.bvalid  := io.bvalid
-
-    axi_bridge.io.inst_rd_req   := icache.io.rd_req
-    axi_bridge.io.inst_rd_type  := icache.io.rd_type
-    axi_bridge.io.inst_rd_addr  := icache.io.rd_addr
-    axi_bridge.io.inst_wr_req   := icache.io.wr_req
-    axi_bridge.io.inst_wr_type  := icache.io.wr_type
-    axi_bridge.io.inst_wr_addr  := icache.io.wr_addr
-    axi_bridge.io.inst_wr_wstrb := icache.io.wr_wstrb
-    axi_bridge.io.inst_wr_data  := icache.io.wr_data
-    axi_bridge.io.data_rd_req   := dcache.io.rd_req
-    axi_bridge.io.data_rd_type  := dcache.io.rd_type
-    axi_bridge.io.data_rd_addr  := dcache.io.rd_addr
-    axi_bridge.io.data_wr_req   := dcache.io.wr_req
-    axi_bridge.io.data_wr_type  := dcache.io.wr_type
-    axi_bridge.io.data_wr_addr  := dcache.io.wr_addr
-    axi_bridge.io.data_wr_wstrb := dcache.io.wr_wstrb
-    axi_bridge.io.data_wr_data  := dcache.io.wr_data
-
-    // -------------------------------------------------------- perf counter
-    perf_counter.io.commit_inst  := wb_stage.io.real_valid
-    perf_counter.io.commit_inst2 := wb_stage.io.real_valid2
-    perf_counter.io.br_inst      := wb_stage.io.real_br_inst
-    perf_counter.io.icache_miss  := wb_stage.io.real_icache_miss
-    perf_counter.io.dcache_miss  := wb_stage.io.real_dcache_miss
-    perf_counter.io.mem_inst     := wb_stage.io.real_mem_inst
-    perf_counter.io.br_pre       := wb_stage.io.real_br_pre
-    perf_counter.io.br_pre_error := wb_stage.io.real_br_pre_error
-
-    // ------------------------------------------------------------ difftest
-    val cmt_valid        = Reg(Bool()) init (False)
-    val cmt_cnt_inst     = Reg(Bool()) init (False)
-    val cmt_timer_64     = Reg(Bits(64 bits)) init (0)
-    val cmt_inst_ld_en   = Reg(Bits(8 bits)) init (0)
-    val cmt_ld_paddr     = Reg(Bits(32 bits)) init (0)
-    val cmt_ld_vaddr     = Reg(Bits(32 bits)) init (0)
-    val cmt_inst_st_en   = Reg(Bits(8 bits)) init (0)
-    val cmt_st_paddr     = Reg(Bits(32 bits)) init (0)
-    val cmt_st_vaddr     = Reg(Bits(32 bits)) init (0)
-    val cmt_st_data      = Reg(Bits(32 bits)) init (0)
-    val cmt_csr_rstat_en = Reg(Bool()) init (False)
-    val cmt_csr_data     = Reg(Bits(32 bits)) init (0)
-    val cmt_wen          = Reg(Bool()) init (False)
-    val cmt_wdest        = Reg(Bits(8 bits)) init (0)
-    val cmt_wdata        = Reg(Bits(32 bits)) init (0)
-    val cmt_pc           = Reg(Bits(32 bits)) init (0)
-    val cmt_inst         = Reg(Bits(32 bits)) init (0)
-    val cmt1_valid       = Reg(Bool()) init (False)
-    val cmt1_wen         = Reg(Bool()) init (False)
-    val cmt1_wdest       = Reg(Bits(8 bits)) init (0)
-    val cmt1_wdata       = Reg(Bits(32 bits)) init (0)
-    val cmt1_pc          = Reg(Bits(32 bits)) init (0)
-    val cmt1_inst        = Reg(Bits(32 bits)) init (0)
-    val cmt_excp_flush   = Reg(Bool()) init (False)
-    val cmt_ertn         = Reg(Bool()) init (False)
-    val cmt_csr_ecode    = Reg(Bits(6 bits)) init (0)
-    val cmt_tlbfill_en   = Reg(Bool()) init (False)
-    val cmt_rand_index   = Reg(Bits(5 bits)) init (0)
-    val trap             = Reg(Bool()) init (False)
-    val trap_code        = Reg(Bits(8 bits)) init (0)
-    val cycleCnt         = Reg(Bits(64 bits)) init (0)
-    val instrCnt         = Reg(Bits(64 bits)) init (0)
-
-    when(!trap) {
-      cmt_valid        := wb_stage.io.wb_valid_diff
-      cmt_cnt_inst     := wb_stage.io.wb_cnt_inst_diff
-      cmt_timer_64     := wb_stage.io.wb_timer_64_diff
-      cmt_inst_ld_en   := wb_stage.io.wb_inst_ld_en_diff
-      cmt_ld_paddr     := wb_stage.io.wb_ld_paddr_diff
-      cmt_ld_vaddr     := wb_stage.io.wb_ld_vaddr_diff
-      cmt_inst_st_en   := wb_stage.io.wb_inst_st_en_diff
-      cmt_st_paddr     := wb_stage.io.wb_st_paddr_diff
-      cmt_st_vaddr     := wb_stage.io.wb_st_vaddr_diff
-      cmt_st_data      := wb_stage.io.wb_st_data_diff
-      cmt_csr_rstat_en := wb_stage.io.wb_csr_rstat_en_diff
-      cmt_csr_data     := wb_stage.io.wb_csr_data_diff
-      cmt_wen          := wb_stage.io.debug_wb_rf_wen.orR
-      cmt_wdest        := B(0, 3 bits) ## wb_stage.io.debug_wb_rf_wnum
-      cmt_wdata        := wb_stage.io.debug_wb_rf_wdata
-      cmt_pc           := wb_stage.io.debug_wb_pc
-      cmt_inst         := wb_stage.io.debug_wb_inst
-      cmt1_valid       := wb_stage.io.real_valid2
-      cmt1_wen         := wb_stage.io.debug1_wb_rf_wen.orR
-      cmt1_wdest       := B(0, 3 bits) ## wb_stage.io.debug1_wb_rf_wnum
-      cmt1_wdata       := wb_stage.io.debug1_wb_rf_wdata
-      cmt1_pc          := wb_stage.io.debug1_wb_pc
-      cmt1_inst        := wb_stage.io.debug1_wb_inst
-      cmt_excp_flush   := wb_stage.io.excp_flush
-      cmt_ertn         := wb_stage.io.ertn_flush
-      cmt_csr_ecode    := wb_stage.io.csr_ecode
-      cmt_tlbfill_en   := wb_stage.io.tlbfill_en
-      cmt_rand_index   := u_csr.io.rand_index
-      trap             := False
-      trap_code        := id_stage.io.rf_to_diff(10)(7 downto 0)
-      cycleCnt         := (cycleCnt.asUInt + 1).asBits
-      instrCnt         := (instrCnt.asUInt + wb_stage.io.wb_valid_diff.asUInt.resize(64) + wb_stage.io.real_valid2.asUInt.resize(64)).asBits
     }
 
-    val difftestInstrCommit = DifftestInstrCommit()
-    difftestInstrCommit.io.clock          := io.aclk
-    difftestInstrCommit.io.coreid         := B(0, 8 bits)
-    difftestInstrCommit.io.index          := B(0, 8 bits)
-    difftestInstrCommit.io.valid          := cmt_valid
-    difftestInstrCommit.io.pc             := B(0, 32 bits) ## cmt_pc
-    difftestInstrCommit.io.instr          := cmt_inst
-    difftestInstrCommit.io.skip           := False
-    difftestInstrCommit.io.is_TLBFILL     := cmt_tlbfill_en
-    difftestInstrCommit.io.TLBFILL_index  := cmt_rand_index
-    difftestInstrCommit.io.is_CNTinst     := cmt_cnt_inst
-    difftestInstrCommit.io.timer_64_value := cmt_timer_64
-    difftestInstrCommit.io.wen            := cmt_wen
-    difftestInstrCommit.io.wdest          := cmt_wdest
-    difftestInstrCommit.io.wdata          := B(0, 32 bits) ## cmt_wdata
-    difftestInstrCommit.io.csr_rstat      := cmt_csr_rstat_en
-    difftestInstrCommit.io.csr_data       := cmt_csr_data
+    // ------------------------------------------------------------------ ID
+    val idConnect = new Area {
+      id_stage.io.input.exe_allowin           := exe_stage.io.output.exe_allowin
+      id_stage.io.input.br_flush             := exe_stage.io.output.br_bus(32)
+      id_stage.io.input.if_to_id_valid       := if_stage.io.output.if_to_id_valid
+      id_stage.io.input.id_slot1_valid := if_stage.io.output.id_slot1_valid
+      id_stage.io.input.id_btb_target := if_stage.io.output.id_btb_target
+      id_stage.io.input.id_btb_index := if_stage.io.output.id_btb_index
+      id_stage.io.input.id_btb_taken := if_stage.io.output.id_btb_taken
+      id_stage.io.input.id_btb_en := if_stage.io.output.id_btb_en
+      id_stage.io.input.id_icache_miss := if_stage.io.output.id_icache_miss
+      id_stage.io.input.id_excp := if_stage.io.output.id_excp
+      id_stage.io.input.id_excp_num := if_stage.io.output.id_excp_num
+      id_stage.io.input.id_inst := if_stage.io.output.id_inst
+      id_stage.io.input.id_pc := if_stage.io.output.id_pc
+      id_stage.io.input.id1_btb_target := if_stage.io.output.id1_btb_target
+      id_stage.io.input.id1_btb_index := if_stage.io.output.id1_btb_index
+      id_stage.io.input.id1_btb_taken := if_stage.io.output.id1_btb_taken
+      id_stage.io.input.id1_btb_en := if_stage.io.output.id1_btb_en
+      id_stage.io.input.id1_icache_miss := if_stage.io.output.id1_icache_miss
+      id_stage.io.input.id1_excp := if_stage.io.output.id1_excp
+      id_stage.io.input.id1_excp_num := if_stage.io.output.id1_excp_num
+      id_stage.io.input.id1_inst := if_stage.io.output.id1_inst
+      id_stage.io.input.id1_pc := if_stage.io.output.id1_pc
+      id_stage.io.input.exe_to_id_forward_bus := exe_stage.io.output.exe_to_id_forward_bus
+      id_stage.io.input.mem_to_id_forward_bus := mem_stage.io.output.mem_to_id_forward_bus
+      id_stage.io.input.exe_slot1_to_id_forward_bus := exe_stage.io.output.exe_slot1_to_id_forward_bus
+      id_stage.io.input.mem_slot1_to_id_forward_bus := mem_stage.io.output.mem_slot1_to_id_forward_bus
+      id_stage.io.input.excp_flush           := wb_stage.io.output.excp_flush
+      id_stage.io.input.ertn_flush           := wb_stage.io.output.ertn_flush
+      id_stage.io.input.refetch_flush        := wb_stage.io.output.refetch_flush
+      id_stage.io.input.icacop_flush         := wb_stage.io.output.icacop_flush
+      id_stage.io.input.idle_flush           := wb_stage.io.output.idle_flush
+      id_stage.io.input.exe_tlb_inst_stall    := exe_stage.io.output.tlb_inst_stall
+      id_stage.io.input.mem_tlb_inst_stall    := mem_stage.io.output.tlb_inst_stall
+      id_stage.io.input.wb_tlb_inst_stall    := wb_stage.io.output.tlb_inst_stall
+      id_stage.io.input.has_int              := u_csr.io.output.has_int
+      id_stage.io.input.rd_csr_data          := u_csr.io.output.rd_data
+      id_stage.io.input.csr_plv              := u_csr.io.output.plv_out
+      id_stage.io.input.timer_64             := u_csr.io.output.timer_64_out
+      id_stage.io.input.csr_tid              := u_csr.io.output.tid_out
+      id_stage.io.input.id_llbit             := u_csr.io.output.llbit_out
+      id_stage.io.input.exe_to_id_valid       := exe_stage.io.output.exe_to_id_valid
+      id_stage.io.input.mem_to_id_valid       := mem_stage.io.output.mem_to_id_valid
+      id_stage.io.input.wb_to_id_valid       := wb_stage.io.output.wb_to_id_valid
+      id_stage.io.input.write_buffer_empty   := axi_bridge.io.output.write_buffer_empty
+      id_stage.io.input.dcache_empty         := dcache.io.output.dcache_empty
+      id_stage.io.input.infor_flag           := io.input.infor_flag
+      id_stage.io.input.reg_num              := io.input.reg_num
+      id_stage.io.input.wb_to_rf_bus         := wb_stage.io.output.wb_to_rf_bus
+      id_stage.io.input.wb_to_rf_bus2        := wb_stage.io.output.wb_to_rf_bus2
 
-    val difftestInstrCommit1 = DifftestInstrCommit()
-    difftestInstrCommit1.io.clock          := io.aclk
-    difftestInstrCommit1.io.coreid         := B(0, 8 bits)
-    difftestInstrCommit1.io.index          := B(1, 8 bits)
-    difftestInstrCommit1.io.valid          := cmt1_valid
-    difftestInstrCommit1.io.pc             := B(0, 32 bits) ## cmt1_pc
-    difftestInstrCommit1.io.instr          := cmt1_inst
-    difftestInstrCommit1.io.skip           := False
-    difftestInstrCommit1.io.is_TLBFILL     := False
-    difftestInstrCommit1.io.TLBFILL_index  := B(0, 5 bits)
-    difftestInstrCommit1.io.is_CNTinst     := False
-    difftestInstrCommit1.io.timer_64_value := B(0, 64 bits)
-    difftestInstrCommit1.io.wen            := cmt1_wen
-    difftestInstrCommit1.io.wdest          := cmt1_wdest
-    difftestInstrCommit1.io.wdata          := B(0, 32 bits) ## cmt1_wdata
-    difftestInstrCommit1.io.csr_rstat      := False
-    difftestInstrCommit1.io.csr_data       := B(0, 32 bits)
+    }
 
-    val difftestExcpEvent = DifftestExcpEvent()
-    difftestExcpEvent.io.clock         := io.aclk
-    difftestExcpEvent.io.coreid        := B(0, 8 bits)
-    difftestExcpEvent.io.excp_valid    := cmt_excp_flush
-    difftestExcpEvent.io.eret          := cmt_ertn
-    difftestExcpEvent.io.intrNo        := B(0, 21 bits) ## u_csr.io.csr_estat_diff(12 downto 2)
-    difftestExcpEvent.io.cause         := B(0, 26 bits) ## cmt_csr_ecode
-    difftestExcpEvent.io.exceptionPC   := B(0, 32 bits) ## cmt_pc
-    difftestExcpEvent.io.exceptionInst := cmt_inst
+    // ------------------------------------------------------------------ EX
+    val exeStageConnect = new Area {
+      exe_stage.io.input.mem_allowin     := mem_stage.io.output.mem_allowin
+      exe_stage.io.input.id_to_exe_valid := id_stage.io.output.id_to_exe_valid
+      exe_stage.io.input.exe_btb_target := id_stage.io.output.exe_btb_target
+      exe_stage.io.input.exe_btb_index := id_stage.io.output.exe_btb_index
+      exe_stage.io.input.exe_btb_taken := id_stage.io.output.exe_btb_taken
+      exe_stage.io.input.exe_btb_en := id_stage.io.output.exe_btb_en
+      exe_stage.io.input.exe_bru_op := id_stage.io.output.exe_bru_op
+      exe_stage.io.input.exe_csr_rstat_en := id_stage.io.output.exe_csr_rstat_en
+      exe_stage.io.input.exe_inst_st_en := id_stage.io.output.exe_inst_st_en
+      exe_stage.io.input.exe_inst_ld_en := id_stage.io.output.exe_inst_ld_en
+      exe_stage.io.input.exe_cnt_inst := id_stage.io.output.exe_cnt_inst
+      exe_stage.io.input.exe_timer_64 := id_stage.io.output.exe_timer_64
+      exe_stage.io.input.exe_inst := id_stage.io.output.exe_inst
+      exe_stage.io.input.exe_idle := id_stage.io.output.exe_idle
+      exe_stage.io.input.exe_br_pre_error := id_stage.io.output.exe_br_pre_error
+      exe_stage.io.input.exe_br_pre := id_stage.io.output.exe_br_pre
+      exe_stage.io.input.exe_icache_miss := id_stage.io.output.exe_icache_miss
+      exe_stage.io.input.exe_br_inst := id_stage.io.output.exe_br_inst
+      exe_stage.io.input.exe_preld := id_stage.io.output.exe_preld
+      exe_stage.io.input.exe_cacop := id_stage.io.output.exe_cacop
+      exe_stage.io.input.exe_mem_sign_exted := id_stage.io.output.exe_mem_sign_exted
+      exe_stage.io.input.exe_invtlb := id_stage.io.output.exe_invtlb
+      exe_stage.io.input.exe_tlbrd := id_stage.io.output.exe_tlbrd
+      exe_stage.io.input.exe_refetch := id_stage.io.output.exe_refetch
+      exe_stage.io.input.exe_tlbfill := id_stage.io.output.exe_tlbfill
+      exe_stage.io.input.exe_tlbwr := id_stage.io.output.exe_tlbwr
+      exe_stage.io.input.exe_tlbsrch := id_stage.io.output.exe_tlbsrch
+      exe_stage.io.input.exe_sc_w := id_stage.io.output.exe_sc_w
+      exe_stage.io.input.exe_ll_w := id_stage.io.output.exe_ll_w
+      exe_stage.io.input.exe_excp_num := id_stage.io.output.exe_excp_num
+      exe_stage.io.input.exe_csr_mask := id_stage.io.output.exe_csr_mask
+      exe_stage.io.input.exe_csr_we := id_stage.io.output.exe_csr_we
+      exe_stage.io.input.exe_csr_idx := id_stage.io.output.exe_csr_idx
+      exe_stage.io.input.exe_res_from_csr := id_stage.io.output.exe_res_from_csr
+      exe_stage.io.input.exe_csr_data := id_stage.io.output.exe_csr_data
+      exe_stage.io.input.exe_ertn := id_stage.io.output.exe_ertn
+      exe_stage.io.input.exe_excp := id_stage.io.output.exe_excp
+      exe_stage.io.input.exe_mem_size := id_stage.io.output.exe_mem_size
+      exe_stage.io.input.exe_mul_div_op := id_stage.io.output.exe_mul_div_op
+      exe_stage.io.input.exe_mul_div_sign := id_stage.io.output.exe_mul_div_sign
+      exe_stage.io.input.exe_alu_op := id_stage.io.output.exe_alu_op
+      exe_stage.io.input.exe_load_op := id_stage.io.output.exe_load_op
+      exe_stage.io.input.exe_src1_is_pc := id_stage.io.output.exe_src1_is_pc
+      exe_stage.io.input.exe_src2_is_imm := id_stage.io.output.exe_src2_is_imm
+      exe_stage.io.input.exe_src2_is_4 := id_stage.io.output.exe_src2_is_4
+      exe_stage.io.input.exe_gr_we := id_stage.io.output.exe_gr_we
+      exe_stage.io.input.exe_store_op := id_stage.io.output.exe_store_op
+      exe_stage.io.input.exe_dest := id_stage.io.output.exe_dest
+      exe_stage.io.input.exe_imm := id_stage.io.output.exe_imm
+      exe_stage.io.input.exe_rj_value := id_stage.io.output.exe_rj_value
+      exe_stage.io.input.exe_rkd_value := id_stage.io.output.exe_rkd_value
+      exe_stage.io.input.exe_pc := id_stage.io.output.exe_pc
+      exe_stage.io.input.id_slot1_valid := id_stage.io.output.id_slot1_issue_valid
+      exe_stage.io.input.id_slot1_alu_op := id_stage.io.output.id_slot1_alu_op
+      exe_stage.io.input.id_slot1_src1   := id_stage.io.output.id_slot1_src1
+      exe_stage.io.input.id_slot1_src2   := id_stage.io.output.id_slot1_src2
+      exe_stage.io.input.id_slot1_gr_we  := id_stage.io.output.id_slot1_gr_we
+      exe_stage.io.input.id_slot1_dest   := id_stage.io.output.id_slot1_dest
+      exe_stage.io.input.id_slot1_inst   := id_stage.io.output.id_slot1_inst
+      exe_stage.io.input.id_slot1_pc     := id_stage.io.output.id_slot1_pc
+      exe_stage.io.input.div_complete   := u_div.io.output.complete
+      exe_stage.io.input.excp_flush     := wb_stage.io.output.excp_flush
+      exe_stage.io.input.ertn_flush     := wb_stage.io.output.ertn_flush
+      exe_stage.io.input.refetch_flush  := wb_stage.io.output.refetch_flush
+      exe_stage.io.input.icacop_flush   := wb_stage.io.output.icacop_flush
+      exe_stage.io.input.idle_flush     := wb_stage.io.output.idle_flush
+      exe_stage.io.input.icache_unbusy  := icache.io.output.icache_unbusy
+      exe_stage.io.input.data_addr_ok   := dcache.io.output.addr_ok
+      exe_stage.io.input.csr_vppn       := u_csr.io.output.vppn_out
+      exe_stage.io.input.mem_wr_tlbehi   := mem_stage.io.output.mem_wr_tlbehi
+      exe_stage.io.input.mem_flush       := mem_stage.io.output.mem_flush
 
-    val difftestTrapEvent = DifftestTrapEvent()
-    difftestTrapEvent.io.clock    := io.aclk
-    difftestTrapEvent.io.coreid   := B(0, 8 bits)
-    difftestTrapEvent.io.valid    := trap
-    difftestTrapEvent.io.code     := trap_code(2 downto 0)
-    difftestTrapEvent.io.pc       := B(0, 32 bits) ## cmt_pc
-    difftestTrapEvent.io.cycleCnt := cycleCnt
-    difftestTrapEvent.io.instrCnt := instrCnt
+    }
 
-    val difftestStoreEvent = DifftestStoreEvent()
-    difftestStoreEvent.io.clock      := io.aclk
-    difftestStoreEvent.io.coreid     := B(0, 8 bits)
-    difftestStoreEvent.io.index      := B(0, 8 bits)
-    difftestStoreEvent.io.valid      := cmt_inst_st_en
-    difftestStoreEvent.io.storePAddr := B(0, 32 bits) ## cmt_st_paddr
-    difftestStoreEvent.io.storeVAddr := B(0, 32 bits) ## cmt_st_vaddr
-    difftestStoreEvent.io.storeData  := B(0, 32 bits) ## cmt_st_data
+    val divConnect = new Area {
+      u_div.io.input.div        := exe_stage.io.output.exe_div_enable
+      u_div.io.input.div_signed := exe_stage.io.output.exe_mul_div_sign
+      u_div.io.input.x          := exe_stage.io.output.exe_rj_value
+      u_div.io.input.y          := exe_stage.io.output.exe_rkd_value
 
-    val difftestLoadEvent = DifftestLoadEvent()
-    difftestLoadEvent.io.clock  := io.aclk
-    difftestLoadEvent.io.coreid := B(0, 8 bits)
-    difftestLoadEvent.io.index  := B(0, 8 bits)
-    difftestLoadEvent.io.valid  := cmt_inst_ld_en
-    difftestLoadEvent.io.paddr  := B(0, 32 bits) ## cmt_ld_paddr
-    difftestLoadEvent.io.vaddr  := B(0, 32 bits) ## cmt_ld_vaddr
+    }
 
-    val difftestCSRRegState = DifftestCSRRegState()
-    difftestCSRRegState.io.clock     := io.aclk
-    difftestCSRRegState.io.coreid    := B(0, 8 bits)
-    difftestCSRRegState.io.crmd      := B(0, 32 bits) ## u_csr.io.csr_crmd_diff
-    difftestCSRRegState.io.prmd      := B(0, 32 bits) ## u_csr.io.csr_prmd_diff
-    difftestCSRRegState.io.euen      := B(0, 64 bits)
-    difftestCSRRegState.io.ecfg      := B(0, 32 bits) ## u_csr.io.csr_ectl_diff
-    difftestCSRRegState.io.estat     := B(0, 32 bits) ## u_csr.io.csr_estat_diff
-    difftestCSRRegState.io.era       := B(0, 32 bits) ## u_csr.io.csr_era_diff
-    difftestCSRRegState.io.badv      := B(0, 32 bits) ## u_csr.io.csr_badv_diff
-    difftestCSRRegState.io.eentry    := B(0, 32 bits) ## u_csr.io.csr_eentry_diff
-    difftestCSRRegState.io.tlbidx    := B(0, 32 bits) ## u_csr.io.csr_tlbidx_diff
-    difftestCSRRegState.io.tlbehi    := B(0, 32 bits) ## u_csr.io.csr_tlbehi_diff
-    difftestCSRRegState.io.tlbelo0   := B(0, 32 bits) ## u_csr.io.csr_tlbelo0_diff
-    difftestCSRRegState.io.tlbelo1   := B(0, 32 bits) ## u_csr.io.csr_tlbelo1_diff
-    difftestCSRRegState.io.asid      := B(0, 32 bits) ## u_csr.io.csr_asid_diff
-    difftestCSRRegState.io.pgdl      := B(0, 32 bits) ## u_csr.io.csr_pgdl_diff
-    difftestCSRRegState.io.pgdh      := B(0, 32 bits) ## u_csr.io.csr_pgdh_diff
-    difftestCSRRegState.io.save0     := B(0, 32 bits) ## u_csr.io.csr_save0_diff
-    difftestCSRRegState.io.save1     := B(0, 32 bits) ## u_csr.io.csr_save1_diff
-    difftestCSRRegState.io.save2     := B(0, 32 bits) ## u_csr.io.csr_save2_diff
-    difftestCSRRegState.io.save3     := B(0, 32 bits) ## u_csr.io.csr_save3_diff
-    difftestCSRRegState.io.tid       := B(0, 32 bits) ## u_csr.io.csr_tid_diff
-    difftestCSRRegState.io.tcfg      := B(0, 32 bits) ## u_csr.io.csr_tcfg_diff
-    difftestCSRRegState.io.tval      := B(0, 32 bits) ## u_csr.io.csr_tval_diff
-    difftestCSRRegState.io.ticlr     := B(0, 32 bits) ## u_csr.io.csr_ticlr_diff
-    difftestCSRRegState.io.llbctl    := B(0, 32 bits) ## u_csr.io.csr_llbctl_diff
-    difftestCSRRegState.io.tlbrentry := B(0, 32 bits) ## u_csr.io.csr_tlbrentry_diff
-    difftestCSRRegState.io.dmw0      := B(0, 32 bits) ## u_csr.io.csr_dmw0_diff
-    difftestCSRRegState.io.dmw1      := B(0, 32 bits) ## u_csr.io.csr_dmw1_diff
+    val mulConnect = new Area {
+      u_mul.io.input.mul_signed := exe_stage.io.output.exe_mul_div_sign
+      u_mul.io.input.x          := exe_stage.io.output.exe_rj_value
+      u_mul.io.input.y          := exe_stage.io.output.exe_rkd_value
 
-    val difftestGRegState = DifftestGRegState()
-    difftestGRegState.io.clock  := io.aclk
-    difftestGRegState.io.coreid := B(0, 8 bits)
-    difftestGRegState.io.gpr_0  := B(0, 64 bits)
-    difftestGRegState.io.gpr_1  := B(0, 32 bits) ## id_stage.io.rf_to_diff(1)
-    difftestGRegState.io.gpr_2  := B(0, 32 bits) ## id_stage.io.rf_to_diff(2)
-    difftestGRegState.io.gpr_3  := B(0, 32 bits) ## id_stage.io.rf_to_diff(3)
-    difftestGRegState.io.gpr_4  := B(0, 32 bits) ## id_stage.io.rf_to_diff(4)
-    difftestGRegState.io.gpr_5  := B(0, 32 bits) ## id_stage.io.rf_to_diff(5)
-    difftestGRegState.io.gpr_6  := B(0, 32 bits) ## id_stage.io.rf_to_diff(6)
-    difftestGRegState.io.gpr_7  := B(0, 32 bits) ## id_stage.io.rf_to_diff(7)
-    difftestGRegState.io.gpr_8  := B(0, 32 bits) ## id_stage.io.rf_to_diff(8)
-    difftestGRegState.io.gpr_9  := B(0, 32 bits) ## id_stage.io.rf_to_diff(9)
-    difftestGRegState.io.gpr_10 := B(0, 32 bits) ## id_stage.io.rf_to_diff(10)
-    difftestGRegState.io.gpr_11 := B(0, 32 bits) ## id_stage.io.rf_to_diff(11)
-    difftestGRegState.io.gpr_12 := B(0, 32 bits) ## id_stage.io.rf_to_diff(12)
-    difftestGRegState.io.gpr_13 := B(0, 32 bits) ## id_stage.io.rf_to_diff(13)
-    difftestGRegState.io.gpr_14 := B(0, 32 bits) ## id_stage.io.rf_to_diff(14)
-    difftestGRegState.io.gpr_15 := B(0, 32 bits) ## id_stage.io.rf_to_diff(15)
-    difftestGRegState.io.gpr_16 := B(0, 32 bits) ## id_stage.io.rf_to_diff(16)
-    difftestGRegState.io.gpr_17 := B(0, 32 bits) ## id_stage.io.rf_to_diff(17)
-    difftestGRegState.io.gpr_18 := B(0, 32 bits) ## id_stage.io.rf_to_diff(18)
-    difftestGRegState.io.gpr_19 := B(0, 32 bits) ## id_stage.io.rf_to_diff(19)
-    difftestGRegState.io.gpr_20 := B(0, 32 bits) ## id_stage.io.rf_to_diff(20)
-    difftestGRegState.io.gpr_21 := B(0, 32 bits) ## id_stage.io.rf_to_diff(21)
-    difftestGRegState.io.gpr_22 := B(0, 32 bits) ## id_stage.io.rf_to_diff(22)
-    difftestGRegState.io.gpr_23 := B(0, 32 bits) ## id_stage.io.rf_to_diff(23)
-    difftestGRegState.io.gpr_24 := B(0, 32 bits) ## id_stage.io.rf_to_diff(24)
-    difftestGRegState.io.gpr_25 := B(0, 32 bits) ## id_stage.io.rf_to_diff(25)
-    difftestGRegState.io.gpr_26 := B(0, 32 bits) ## id_stage.io.rf_to_diff(26)
-    difftestGRegState.io.gpr_27 := B(0, 32 bits) ## id_stage.io.rf_to_diff(27)
-    difftestGRegState.io.gpr_28 := B(0, 32 bits) ## id_stage.io.rf_to_diff(28)
-    difftestGRegState.io.gpr_29 := B(0, 32 bits) ## id_stage.io.rf_to_diff(29)
-    difftestGRegState.io.gpr_30 := B(0, 32 bits) ## id_stage.io.rf_to_diff(30)
-    difftestGRegState.io.gpr_31 := B(0, 32 bits) ## id_stage.io.rf_to_diff(31)
+    }
+
+    // ----------------------------------------------------------------- MEM
+    val memConnect = new Area {
+      mem_stage.io.input.wb_allowin          := wb_stage.io.output.wb_allowin
+      mem_stage.io.input.exe_to_mem_valid      := exe_stage.io.output.exe_to_mem_valid
+      mem_stage.io.input.mem_csr_data := exe_stage.io.output.mem_csr_data
+      mem_stage.io.input.mem_csr_rstat_en := exe_stage.io.output.mem_csr_rstat_en
+      mem_stage.io.input.mem_st_data := exe_stage.io.output.mem_st_data
+      mem_stage.io.input.mem_inst_st_en := exe_stage.io.output.mem_inst_st_en
+      mem_stage.io.input.mem_ld_vaddr := exe_stage.io.output.mem_ld_vaddr
+      mem_stage.io.input.mem_inst_ld_en := exe_stage.io.output.mem_inst_ld_en
+      mem_stage.io.input.mem_cnt_inst := exe_stage.io.output.mem_cnt_inst
+      mem_stage.io.input.mem_timer_64 := exe_stage.io.output.mem_timer_64
+      mem_stage.io.input.mem_inst := exe_stage.io.output.mem_inst
+      mem_stage.io.input.mem_error_va := exe_stage.io.output.mem_error_va
+      mem_stage.io.input.mem_idle := exe_stage.io.output.mem_idle
+      mem_stage.io.input.mem_cacop := exe_stage.io.output.mem_cacop
+      mem_stage.io.input.mem_preld_inst := exe_stage.io.output.mem_preld_inst
+      mem_stage.io.input.mem_br_pre_error := exe_stage.io.output.mem_br_pre_error
+      mem_stage.io.input.mem_br_pre := exe_stage.io.output.mem_br_pre
+      mem_stage.io.input.mem_icache_miss := exe_stage.io.output.mem_icache_miss
+      mem_stage.io.input.mem_br_inst := exe_stage.io.output.mem_br_inst
+      mem_stage.io.input.mem_icacop_op_en := exe_stage.io.output.mem_icacop_op_en
+      mem_stage.io.input.mem_mem_sign_exted := exe_stage.io.output.mem_mem_sign_exted
+      mem_stage.io.input.mem_invtlb_vpn := exe_stage.io.output.mem_invtlb_vpn
+      mem_stage.io.input.mem_invtlb_asid := exe_stage.io.output.mem_invtlb_asid
+      mem_stage.io.input.mem_invtlb := exe_stage.io.output.mem_invtlb
+      mem_stage.io.input.mem_tlbrd := exe_stage.io.output.mem_tlbrd
+      mem_stage.io.input.mem_refetch := exe_stage.io.output.mem_refetch
+      mem_stage.io.input.mem_tlbfill := exe_stage.io.output.mem_tlbfill
+      mem_stage.io.input.mem_tlbwr := exe_stage.io.output.mem_tlbwr
+      mem_stage.io.input.mem_tlbsrch := exe_stage.io.output.mem_tlbsrch
+      mem_stage.io.input.mem_store_op := exe_stage.io.output.mem_store_op
+      mem_stage.io.input.mem_sc_w := exe_stage.io.output.mem_sc_w
+      mem_stage.io.input.mem_ll_w := exe_stage.io.output.mem_ll_w
+      mem_stage.io.input.mem_excp_num := exe_stage.io.output.mem_excp_num
+      mem_stage.io.input.mem_csr_we := exe_stage.io.output.mem_csr_we
+      mem_stage.io.input.mem_csr_idx := exe_stage.io.output.mem_csr_idx
+      mem_stage.io.input.mem_csr_result := exe_stage.io.output.mem_csr_result
+      mem_stage.io.input.mem_ertn := exe_stage.io.output.mem_ertn
+      mem_stage.io.input.mem_excp := exe_stage.io.output.mem_excp
+      mem_stage.io.input.mem_mem_size := exe_stage.io.output.mem_mem_size
+      mem_stage.io.input.mem_mul_div_op := exe_stage.io.output.mem_mul_div_op
+      mem_stage.io.input.mem_load_op := exe_stage.io.output.mem_load_op
+      mem_stage.io.input.mem_gr_we := exe_stage.io.output.mem_gr_we
+      mem_stage.io.input.mem_dest := exe_stage.io.output.mem_dest
+      mem_stage.io.input.mem_exe_result := exe_stage.io.output.mem_exe_result
+      mem_stage.io.input.mem_pc := exe_stage.io.output.mem_pc
+      mem_stage.io.input.mem_slot1_valid := exe_stage.io.output.mem_slot1_valid
+      mem_stage.io.input.mem_slot1_gr_we := exe_stage.io.output.mem_slot1_gr_we
+      mem_stage.io.input.mem_slot1_dest := exe_stage.io.output.mem_slot1_dest
+      mem_stage.io.input.mem_slot1_result := exe_stage.io.output.mem_slot1_result
+      mem_stage.io.input.mem_slot1_inst := exe_stage.io.output.mem_slot1_inst
+      mem_stage.io.input.mem_slot1_pc := exe_stage.io.output.mem_slot1_pc
+      mem_stage.io.input.div_result          := u_div.io.output.s
+      mem_stage.io.input.mod_result          := u_div.io.output.r
+      mem_stage.io.input.mul_result          := u_mul.io.output.result
+      mem_stage.io.input.excp_flush          := wb_stage.io.output.excp_flush
+      mem_stage.io.input.ertn_flush          := wb_stage.io.output.ertn_flush
+      mem_stage.io.input.refetch_flush       := wb_stage.io.output.refetch_flush
+      mem_stage.io.input.icacop_flush        := wb_stage.io.output.icacop_flush
+      mem_stage.io.input.idle_flush          := wb_stage.io.output.idle_flush
+      mem_stage.io.input.data_data_ok        := dcache.io.output.data_ok
+      mem_stage.io.input.dcache_miss         := dcache.io.output.cache_miss
+      mem_stage.io.input.data_rdata          := dcache.io.output.rdata
+      mem_stage.io.input.csr_pg              := u_csr.io.output.pg_out
+      mem_stage.io.input.csr_da              := u_csr.io.output.da_out
+      mem_stage.io.input.csr_dmw0            := u_csr.io.output.dmw0_out
+      mem_stage.io.input.csr_dmw1            := u_csr.io.output.dmw1_out
+      mem_stage.io.input.csr_plv             := u_csr.io.output.plv_out
+      mem_stage.io.input.csr_datm            := u_csr.io.output.datm_out
+      mem_stage.io.input.disable_cache       := u_csr.io.output.disable_cache_out
+      mem_stage.io.input.lladdr              := u_csr.io.output.lladdr_out
+      mem_stage.io.input.data_index_diff     := addr_trans.io.output.data_index
+      mem_stage.io.input.data_tag_diff       := addr_trans.io.output.data_tag
+      mem_stage.io.input.data_offset_diff    := addr_trans.io.output.data_offset
+      mem_stage.io.input.data_tlb_found      := addr_trans.io.output.data_tlb_found
+      mem_stage.io.input.data_tlb_index      := addr_trans.io.output.data_tlb_index
+      mem_stage.io.input.data_tlb_v          := addr_trans.io.output.data_tlb_v
+      mem_stage.io.input.data_tlb_d          := addr_trans.io.output.data_tlb_d
+      mem_stage.io.input.data_tlb_mat        := addr_trans.io.output.data_tlb_mat
+      mem_stage.io.input.data_tlb_plv        := addr_trans.io.output.data_tlb_plv
+      mem_stage.io.input.data_tlb_ppn        := addr_trans.io.output.data_tag
+
+    }
+
+    // ------------------------------------------------------------------ WB
+    val wbConnect = new Area {
+      wb_stage.io.input.mem_to_wb_valid    := mem_stage.io.output.mem_to_wb_valid
+      wb_stage.io.input.wb_csr_data := mem_stage.io.output.wb_csr_data
+      wb_stage.io.input.wb_csr_rstat_en := mem_stage.io.output.wb_csr_rstat_en
+      wb_stage.io.input.wb_st_data := mem_stage.io.output.wb_st_data
+      wb_stage.io.input.wb_inst_st_en := mem_stage.io.output.wb_inst_st_en
+      wb_stage.io.input.wb_ld_vaddr := mem_stage.io.output.wb_ld_vaddr
+      wb_stage.io.input.wb_ld_paddr := mem_stage.io.output.wb_ld_paddr
+      wb_stage.io.input.wb_inst_ld_en := mem_stage.io.output.wb_inst_ld_en
+      wb_stage.io.input.wb_cnt_inst := mem_stage.io.output.wb_cnt_inst
+      wb_stage.io.input.wb_timer_64 := mem_stage.io.output.wb_timer_64
+      wb_stage.io.input.wb_inst := mem_stage.io.output.wb_inst
+      wb_stage.io.input.wb_data_uc := mem_stage.io.output.wb_data_uc
+      wb_stage.io.input.wb_paddr := mem_stage.io.output.wb_paddr
+      wb_stage.io.input.wb_idle := mem_stage.io.output.wb_idle
+      wb_stage.io.input.wb_br_pre_error := mem_stage.io.output.wb_br_pre_error
+      wb_stage.io.input.wb_br_pre := mem_stage.io.output.wb_br_pre
+      wb_stage.io.input.wb_dcache_miss := mem_stage.io.output.wb_dcache_miss
+      wb_stage.io.input.wb_access_mem := mem_stage.io.output.wb_access_mem
+      wb_stage.io.input.wb_icache_miss := mem_stage.io.output.wb_icache_miss
+      wb_stage.io.input.wb_br_inst := mem_stage.io.output.wb_br_inst
+      wb_stage.io.input.wb_icacop_op_en := mem_stage.io.output.wb_icacop_op_en
+      wb_stage.io.input.wb_invtlb_vpn := mem_stage.io.output.wb_invtlb_vpn
+      wb_stage.io.input.wb_invtlb_asid := mem_stage.io.output.wb_invtlb_asid
+      wb_stage.io.input.wb_invtlb := mem_stage.io.output.wb_invtlb
+      wb_stage.io.input.wb_tlbrd := mem_stage.io.output.wb_tlbrd
+      wb_stage.io.input.wb_refetch := mem_stage.io.output.wb_refetch
+      wb_stage.io.input.wb_tlbfill := mem_stage.io.output.wb_tlbfill
+      wb_stage.io.input.wb_tlbwr := mem_stage.io.output.wb_tlbwr
+      wb_stage.io.input.wb_tlbsrch_index := mem_stage.io.output.wb_tlbsrch_index
+      wb_stage.io.input.wb_tlbsrch_found := mem_stage.io.output.wb_tlbsrch_found
+      wb_stage.io.input.wb_tlbsrch := mem_stage.io.output.wb_tlbsrch
+      wb_stage.io.input.wb_error_va := mem_stage.io.output.wb_error_va
+      wb_stage.io.input.wb_sc_w := mem_stage.io.output.wb_sc_w
+      wb_stage.io.input.wb_ll_w := mem_stage.io.output.wb_ll_w
+      wb_stage.io.input.wb_excp_num := mem_stage.io.output.wb_excp_num
+      wb_stage.io.input.wb_csr_we := mem_stage.io.output.wb_csr_we
+      wb_stage.io.input.wb_csr_idx := mem_stage.io.output.wb_csr_idx
+      wb_stage.io.input.wb_csr_result := mem_stage.io.output.wb_csr_result
+      wb_stage.io.input.wb_ertn := mem_stage.io.output.wb_ertn
+      wb_stage.io.input.wb_excp := mem_stage.io.output.wb_excp
+      wb_stage.io.input.wb_gr_we := mem_stage.io.output.wb_gr_we
+      wb_stage.io.input.wb_dest := mem_stage.io.output.wb_dest
+      wb_stage.io.input.wb_final_result := mem_stage.io.output.wb_final_result
+      wb_stage.io.input.wb_pc := mem_stage.io.output.wb_pc
+      wb_stage.io.input.wb_slot1_valid := mem_stage.io.output.wb_slot1_valid
+      wb_stage.io.input.wb_slot1_gr_we := mem_stage.io.output.wb_slot1_gr_we
+      wb_stage.io.input.wb_slot1_dest := mem_stage.io.output.wb_slot1_dest
+      wb_stage.io.input.wb_slot1_result := mem_stage.io.output.wb_slot1_result
+      wb_stage.io.input.wb_slot1_inst := mem_stage.io.output.wb_slot1_inst
+      wb_stage.io.input.wb_slot1_pc := mem_stage.io.output.wb_slot1_pc
+      wb_stage.io.input.debug_break_point := io.input.break_point
+
+    }
+
+    // ----------------------------------------------------------------- CSR
+    val csrConnect = new Area {
+      u_csr.io.input.rd_addr        := id_stage.io.output.rd_csr_addr
+      u_csr.io.input.csr_wr_en      := wb_stage.io.output.csr_wr_en
+      u_csr.io.input.wr_addr        := wb_stage.io.output.wr_csr_addr
+      u_csr.io.input.wr_data        := wb_stage.io.output.wr_csr_data
+      u_csr.io.input.interrupt      := io.input.intrpt
+      u_csr.io.input.excp_flush     := wb_stage.io.output.excp_flush
+      u_csr.io.input.ertn_flush     := wb_stage.io.output.ertn_flush
+      u_csr.io.input.era_in         := wb_stage.io.output.csr_era
+      u_csr.io.input.esubcode_in    := wb_stage.io.output.csr_esubcode
+      u_csr.io.input.ecode_in       := wb_stage.io.output.csr_ecode
+      u_csr.io.input.va_error_in    := wb_stage.io.output.va_error
+      u_csr.io.input.bad_va_in      := wb_stage.io.output.bad_va
+      u_csr.io.input.tlbsrch_en     := wb_stage.io.output.tlbsrch_en
+      u_csr.io.input.tlbsrch_found  := wb_stage.io.output.tlbsrch_found
+      u_csr.io.input.tlbsrch_index  := wb_stage.io.output.tlbsrch_index
+      u_csr.io.input.excp_tlbrefill := wb_stage.io.output.excp_tlbrefill
+      u_csr.io.input.excp_tlb       := wb_stage.io.output.excp_tlb
+      u_csr.io.input.excp_tlb_vppn  := wb_stage.io.output.excp_tlb_vppn
+      u_csr.io.input.llbit_in       := wb_stage.io.output.wb_llbit
+      u_csr.io.input.llbit_set_in   := wb_stage.io.output.wb_llbit_set
+      u_csr.io.input.lladdr_in      := wb_stage.io.output.wb_lladdr
+      u_csr.io.input.lladdr_set_in  := wb_stage.io.output.wb_lladdr_set
+      u_csr.io.input.tlbrd_en       := wb_stage.io.output.tlbrd_en
+      u_csr.io.input.tlbehi_in      := addr_trans.io.output.tlbehi_out
+      u_csr.io.input.tlbelo0_in     := addr_trans.io.output.tlbelo0_out
+      u_csr.io.input.tlbelo1_in     := addr_trans.io.output.tlbelo1_out
+      u_csr.io.input.tlbidx_in      := addr_trans.io.output.tlbidx_out
+      u_csr.io.input.asid_in        := addr_trans.io.output.asid_out
+
+    }
+
+    // ---------------------------------------------------------- addr trans
+    val addrTransConnect = new Area {
+      addr_trans.io.input.asid               := u_csr.io.output.asid_out
+      addr_trans.io.input.inst_addr_trans_en := if_stage.io.output.inst_addr_trans_en
+      addr_trans.io.input.data_addr_trans_en := mem_stage.io.output.data_addr_trans_en
+      addr_trans.io.input.inst_fetch         := if_stage.io.output.fetch_en
+      addr_trans.io.input.inst_vaddr         := if_stage.io.output.inst_addr
+      addr_trans.io.input.inst_dmw0_en       := if_stage.io.output.dmw0_en
+      addr_trans.io.input.inst_dmw1_en       := if_stage.io.output.dmw1_en
+      addr_trans.io.input.data_fetch         := exe_stage.io.output.data_fetch
+      addr_trans.io.input.data_vaddr         := exe_stage.io.output.data_addr
+      addr_trans.io.input.data_dmw0_en       := mem_stage.io.output.dmw0_en
+      addr_trans.io.input.data_dmw1_en       := mem_stage.io.output.dmw1_en
+      addr_trans.io.input.cacop_op_mode_di   := mem_stage.io.output.cacop_op_mode_di
+      addr_trans.io.input.tlbfill_en         := wb_stage.io.output.tlbfill_en
+      addr_trans.io.input.tlbwr_en           := wb_stage.io.output.tlbwr_en
+      addr_trans.io.input.rand_index         := u_csr.io.output.rand_index
+      addr_trans.io.input.tlbehi_in          := u_csr.io.output.tlbehi_out
+      addr_trans.io.input.tlbelo0_in         := u_csr.io.output.tlbelo0_out
+      addr_trans.io.input.tlbelo1_in         := u_csr.io.output.tlbelo1_out
+      addr_trans.io.input.tlbidx_in          := u_csr.io.output.tlbidx_out
+      addr_trans.io.input.ecode_in           := u_csr.io.output.ecode_out
+      addr_trans.io.input.invtlb_en          := wb_stage.io.output.invtlb_en
+      addr_trans.io.input.invtlb_asid        := wb_stage.io.output.invtlb_asid
+      addr_trans.io.input.invtlb_vpn         := wb_stage.io.output.invtlb_vpn
+      addr_trans.io.input.invtlb_op          := wb_stage.io.output.invtlb_op
+      addr_trans.io.input.csr_dmw0           := u_csr.io.output.dmw0_out
+      addr_trans.io.input.csr_dmw1           := u_csr.io.output.dmw1_out
+      addr_trans.io.input.csr_da             := u_csr.io.output.da_out
+      addr_trans.io.input.csr_pg             := u_csr.io.output.pg_out
+
+    }
+
+    // -------------------------------------------------------------- icache
+    val icacheConnect = new Area {
+      icache.io.input.valid                := if_stage.io.output.inst_valid
+      icache.io.input.op                   := if_stage.io.output.inst_op
+      icache.io.input.index                := addr_trans.io.output.inst_index
+      icache.io.input.tag                  := addr_trans.io.output.inst_tag
+      icache.io.input.offset               := addr_trans.io.output.inst_offset
+      icache.io.input.wstrb                := if_stage.io.output.inst_wstrb
+      icache.io.input.wdata                := if_stage.io.output.inst_wdata
+      icache.io.input.uncache_en           := if_stage.io.output.inst_uncache_en
+      icache.io.input.icacop_op_en         := exe_stage.io.output.icacop_op_en
+      icache.io.input.cacop_op_mode        := exe_stage.io.output.cacop_op_mode
+      icache.io.input.cacop_op_addr_index  := addr_trans.io.output.data_index
+      icache.io.input.cacop_op_addr_tag    := addr_trans.io.output.data_tag
+      icache.io.input.cacop_op_addr_offset := addr_trans.io.output.data_offset
+      icache.io.input.tlb_excp_cancel_req  := if_stage.io.output.tlb_excp_cancel_req
+      icache.io.input.rd_rdy               := axi_bridge.io.output.inst_rd_rdy
+      icache.io.input.ret_valid            := axi_bridge.io.output.inst_ret_valid
+      icache.io.input.ret_last             := axi_bridge.io.output.inst_ret_last
+      icache.io.input.ret_data             := axi_bridge.io.output.inst_ret_data
+      icache.io.input.wr_rdy               := axi_bridge.io.output.inst_wr_rdy
+
+    }
+
+    // -------------------------------------------------------------- dcache
+    val dcacheConnect = new Area {
+      dcache.io.input.valid               := exe_stage.io.output.data_valid
+      dcache.io.input.op                  := exe_stage.io.output.data_op
+      dcache.io.input.size                := exe_stage.io.output.data_size
+      dcache.io.input.index               := addr_trans.io.output.data_index
+      dcache.io.input.tag                 := addr_trans.io.output.data_tag
+      dcache.io.input.offset              := addr_trans.io.output.data_offset
+      dcache.io.input.wstrb               := exe_stage.io.output.data_wstrb
+      dcache.io.input.wdata               := exe_stage.io.output.data_wdata
+      dcache.io.input.uncache_en          := mem_stage.io.output.data_uncache_en
+      dcache.io.input.dcacop_op_en        := exe_stage.io.output.dcacop_op_en
+      dcache.io.input.cacop_op_mode       := exe_stage.io.output.cacop_op_mode
+      dcache.io.input.preld_hint          := exe_stage.io.output.preld_hint
+      dcache.io.input.preld_en            := exe_stage.io.output.preld_en
+      dcache.io.input.tlb_excp_cancel_req := mem_stage.io.output.tlb_excp_cancel_req
+      dcache.io.input.sc_cancel_req       := mem_stage.io.output.sc_cancel_req
+      dcache.io.input.rd_rdy              := axi_bridge.io.output.data_rd_rdy
+      dcache.io.input.ret_valid           := axi_bridge.io.output.data_ret_valid
+      dcache.io.input.ret_last            := axi_bridge.io.output.data_ret_last
+      dcache.io.input.ret_data            := axi_bridge.io.output.data_ret_data
+      dcache.io.input.wr_rdy              := axi_bridge.io.output.data_wr_rdy
+
+    }
+
+    // ----------------------------------------------------------------- btb
+    val btbConnect = new Area {
+      btb.io.input.fetch_pc      := if_stage.io.output.fetch_pc
+      btb.io.input.fetch_en      := if_stage.io.output.fetch_en
+      btb.io.input.operate_en    := exe_stage.io.output.btb_operate_en
+      btb.io.input.operate_pc    := exe_stage.io.output.btb_operate_pc
+      btb.io.input.operate_index := exe_stage.io.output.btb_operate_index
+      btb.io.input.pop_ras       := exe_stage.io.output.btb_pop_ras
+      btb.io.input.push_ras      := exe_stage.io.output.btb_push_ras
+      btb.io.input.add_entry     := exe_stage.io.output.btb_add_entry
+      btb.io.input.delete_entry  := exe_stage.io.output.btb_delete_entry
+      btb.io.input.pre_error     := exe_stage.io.output.btb_pre_error
+      btb.io.input.pre_right     := exe_stage.io.output.btb_pre_right
+      btb.io.input.target_error  := exe_stage.io.output.btb_target_error
+      btb.io.input.right_orien   := exe_stage.io.output.btb_right_orien
+      btb.io.input.right_target  := exe_stage.io.output.btb_right_target
+
+    }
+
+    // ---------------------------------------------------------- axi bridge
+    val axiBridgeExternalConnect = new Area {
+      axi_bridge.io.input.arready := io.input.arready
+      axi_bridge.io.input.rid     := io.input.rid
+      axi_bridge.io.input.rdata   := io.input.rdata
+      axi_bridge.io.input.rresp   := io.input.rresp
+      axi_bridge.io.input.rlast   := io.input.rlast
+      axi_bridge.io.input.rvalid  := io.input.rvalid
+      axi_bridge.io.input.awready := io.input.awready
+      axi_bridge.io.input.wready  := io.input.wready
+      axi_bridge.io.input.bid     := io.input.bid
+      axi_bridge.io.input.bresp   := io.input.bresp
+      axi_bridge.io.input.bvalid  := io.input.bvalid
+
+    }
+
+    val axiBridgeCacheConnect = new Area {
+      axi_bridge.io.input.inst_rd_req   := icache.io.output.rd_req
+      axi_bridge.io.input.inst_rd_type  := icache.io.output.rd_type
+      axi_bridge.io.input.inst_rd_addr  := icache.io.output.rd_addr
+      axi_bridge.io.input.inst_wr_req   := icache.io.output.wr_req
+      axi_bridge.io.input.inst_wr_type  := icache.io.output.wr_type
+      axi_bridge.io.input.inst_wr_addr  := icache.io.output.wr_addr
+      axi_bridge.io.input.inst_wr_wstrb := icache.io.output.wr_wstrb
+      axi_bridge.io.input.inst_wr_data  := icache.io.output.wr_data
+      axi_bridge.io.input.data_rd_req   := dcache.io.output.rd_req
+      axi_bridge.io.input.data_rd_type  := dcache.io.output.rd_type
+      axi_bridge.io.input.data_rd_addr  := dcache.io.output.rd_addr
+      axi_bridge.io.input.data_wr_req   := dcache.io.output.wr_req
+      axi_bridge.io.input.data_wr_type  := dcache.io.output.wr_type
+      axi_bridge.io.input.data_wr_addr  := dcache.io.output.wr_addr
+      axi_bridge.io.input.data_wr_wstrb := dcache.io.output.wr_wstrb
+      axi_bridge.io.input.data_wr_data  := dcache.io.output.wr_data
+
+    }
+
+    // -------------------------------------------------------- perf counter
+    val perfCounterConnect = new Area {
+      perf_counter.io.input.commit_inst  := wb_stage.io.output.real_valid
+      perf_counter.io.input.commit_inst2 := wb_stage.io.output.real_valid2
+      perf_counter.io.input.br_inst      := wb_stage.io.output.real_br_inst
+      perf_counter.io.input.icache_miss  := wb_stage.io.output.real_icache_miss
+      perf_counter.io.input.dcache_miss  := wb_stage.io.output.real_dcache_miss
+      perf_counter.io.input.mem_inst     := wb_stage.io.output.real_mem_inst
+      perf_counter.io.input.br_pre       := wb_stage.io.output.real_br_pre
+      perf_counter.io.input.br_pre_error := wb_stage.io.output.real_br_pre_error
+
+    }
+
+    // ------------------------------------------------------------ difftest
+    val difftestArea = new Area {
+      val cmt_valid        = Reg(Bool()) init (False)
+      val cmt_cnt_inst     = Reg(Bool()) init (False)
+      val cmt_timer_64     = Reg(Bits(64 bits)) init (0)
+      val cmt_inst_ld_en   = Reg(Bits(8 bits)) init (0)
+      val cmt_ld_paddr     = Reg(Bits(32 bits)) init (0)
+      val cmt_ld_vaddr     = Reg(Bits(32 bits)) init (0)
+      val cmt_inst_st_en   = Reg(Bits(8 bits)) init (0)
+      val cmt_st_paddr     = Reg(Bits(32 bits)) init (0)
+      val cmt_st_vaddr     = Reg(Bits(32 bits)) init (0)
+      val cmt_st_data      = Reg(Bits(32 bits)) init (0)
+      val cmt_csr_rstat_en = Reg(Bool()) init (False)
+      val cmt_csr_data     = Reg(Bits(32 bits)) init (0)
+      val cmt_wen          = Reg(Bool()) init (False)
+      val cmt_wdest        = Reg(Bits(8 bits)) init (0)
+      val cmt_wdata        = Reg(Bits(32 bits)) init (0)
+      val cmt_pc           = Reg(Bits(32 bits)) init (0)
+      val cmt_inst         = Reg(Bits(32 bits)) init (0)
+      val cmt1_valid       = Reg(Bool()) init (False)
+      val cmt1_wen         = Reg(Bool()) init (False)
+      val cmt1_wdest       = Reg(Bits(8 bits)) init (0)
+      val cmt1_wdata       = Reg(Bits(32 bits)) init (0)
+      val cmt1_pc          = Reg(Bits(32 bits)) init (0)
+      val cmt1_inst        = Reg(Bits(32 bits)) init (0)
+      val cmt_excp_flush   = Reg(Bool()) init (False)
+      val cmt_ertn         = Reg(Bool()) init (False)
+      val cmt_csr_ecode    = Reg(Bits(6 bits)) init (0)
+      val cmt_tlbfill_en   = Reg(Bool()) init (False)
+      val cmt_rand_index   = Reg(Bits(5 bits)) init (0)
+      val trap             = Reg(Bool()) init (False)
+      val trap_code        = Reg(Bits(8 bits)) init (0)
+      val cycleCnt         = Reg(Bits(64 bits)) init (0)
+      val instrCnt         = Reg(Bits(64 bits)) init (0)
+
+      val difftestCapture = new Area {
+        when(!trap) {
+          cmt_valid        := wb_stage.io.output.wb_valid_diff
+          cmt_cnt_inst     := wb_stage.io.output.wb_cnt_inst_diff
+          cmt_timer_64     := wb_stage.io.output.wb_timer_64_diff
+          cmt_inst_ld_en   := wb_stage.io.output.wb_inst_ld_en_diff
+          cmt_ld_paddr     := wb_stage.io.output.wb_ld_paddr_diff
+          cmt_ld_vaddr     := wb_stage.io.output.wb_ld_vaddr_diff
+          cmt_inst_st_en   := wb_stage.io.output.wb_inst_st_en_diff
+          cmt_st_paddr     := wb_stage.io.output.wb_st_paddr_diff
+          cmt_st_vaddr     := wb_stage.io.output.wb_st_vaddr_diff
+          cmt_st_data      := wb_stage.io.output.wb_st_data_diff
+          cmt_csr_rstat_en := wb_stage.io.output.wb_csr_rstat_en_diff
+          cmt_csr_data     := wb_stage.io.output.wb_csr_data_diff
+          cmt_wen          := wb_stage.io.output.debug_wb_rf_wen.orR
+          cmt_wdest        := B(0, 3 bits) ## wb_stage.io.output.debug_wb_rf_wnum
+          cmt_wdata        := wb_stage.io.output.debug_wb_rf_wdata
+          cmt_pc           := wb_stage.io.output.debug_wb_pc
+          cmt_inst         := wb_stage.io.output.debug_wb_inst
+          cmt1_valid       := wb_stage.io.output.real_valid2
+          cmt1_wen         := wb_stage.io.output.debug1_wb_rf_wen.orR
+          cmt1_wdest       := B(0, 3 bits) ## wb_stage.io.output.debug1_wb_rf_wnum
+          cmt1_wdata       := wb_stage.io.output.debug1_wb_rf_wdata
+          cmt1_pc          := wb_stage.io.output.debug1_wb_pc
+          cmt1_inst        := wb_stage.io.output.debug1_wb_inst
+          cmt_excp_flush   := wb_stage.io.output.excp_flush
+          cmt_ertn         := wb_stage.io.output.ertn_flush
+          cmt_csr_ecode    := wb_stage.io.output.csr_ecode
+          cmt_tlbfill_en   := wb_stage.io.output.tlbfill_en
+          cmt_rand_index   := u_csr.io.output.rand_index
+          trap             := False
+          trap_code        := id_stage.io.output.rf_to_diff(10)(7 downto 0)
+          cycleCnt         := (cycleCnt.asUInt + 1).asBits
+          instrCnt         := (instrCnt.asUInt + wb_stage.io.output.wb_valid_diff.asUInt.resize(64) + wb_stage.io.output.real_valid2.asUInt.resize(64)).asBits
+        }
+
+      }
+
+      val difftestInstrCommitConnect = new Area {
+        val difftestInstrCommit = DifftestInstrCommit()
+        difftestInstrCommit.io.input.clock          := io.input.aclk
+        difftestInstrCommit.io.input.coreid         := B(0, 8 bits)
+        difftestInstrCommit.io.input.index          := B(0, 8 bits)
+        difftestInstrCommit.io.input.valid          := cmt_valid
+        difftestInstrCommit.io.input.pc             := B(0, 32 bits) ## cmt_pc
+        difftestInstrCommit.io.input.instr          := cmt_inst
+        difftestInstrCommit.io.input.skip           := False
+        difftestInstrCommit.io.input.is_TLBFILL     := cmt_tlbfill_en
+        difftestInstrCommit.io.input.TLBFILL_index  := cmt_rand_index
+        difftestInstrCommit.io.input.is_CNTinst     := cmt_cnt_inst
+        difftestInstrCommit.io.input.timer_64_value := cmt_timer_64
+        difftestInstrCommit.io.input.wen            := cmt_wen
+        difftestInstrCommit.io.input.wdest          := cmt_wdest
+        difftestInstrCommit.io.input.wdata          := B(0, 32 bits) ## cmt_wdata
+        difftestInstrCommit.io.input.csr_rstat      := cmt_csr_rstat_en
+        difftestInstrCommit.io.input.csr_data       := cmt_csr_data
+
+      }
+
+      val difftestInstrCommit1Connect = new Area {
+        val difftestInstrCommit1 = DifftestInstrCommit()
+        difftestInstrCommit1.io.input.clock          := io.input.aclk
+        difftestInstrCommit1.io.input.coreid         := B(0, 8 bits)
+        difftestInstrCommit1.io.input.index          := B(1, 8 bits)
+        difftestInstrCommit1.io.input.valid          := cmt1_valid
+        difftestInstrCommit1.io.input.pc             := B(0, 32 bits) ## cmt1_pc
+        difftestInstrCommit1.io.input.instr          := cmt1_inst
+        difftestInstrCommit1.io.input.skip           := False
+        difftestInstrCommit1.io.input.is_TLBFILL     := False
+        difftestInstrCommit1.io.input.TLBFILL_index  := B(0, 5 bits)
+        difftestInstrCommit1.io.input.is_CNTinst     := False
+        difftestInstrCommit1.io.input.timer_64_value := B(0, 64 bits)
+        difftestInstrCommit1.io.input.wen            := cmt1_wen
+        difftestInstrCommit1.io.input.wdest          := cmt1_wdest
+        difftestInstrCommit1.io.input.wdata          := B(0, 32 bits) ## cmt1_wdata
+        difftestInstrCommit1.io.input.csr_rstat      := False
+        difftestInstrCommit1.io.input.csr_data       := B(0, 32 bits)
+
+      }
+
+      val difftestExcpEventConnect = new Area {
+        val difftestExcpEvent = DifftestExcpEvent()
+        difftestExcpEvent.io.input.clock         := io.input.aclk
+        difftestExcpEvent.io.input.coreid        := B(0, 8 bits)
+        difftestExcpEvent.io.input.excp_valid    := cmt_excp_flush
+        difftestExcpEvent.io.input.eret          := cmt_ertn
+        difftestExcpEvent.io.input.intrNo        := B(0, 21 bits) ## u_csr.io.output.csr_estat_diff(12 downto 2)
+        difftestExcpEvent.io.input.cause         := B(0, 26 bits) ## cmt_csr_ecode
+        difftestExcpEvent.io.input.exceptionPC   := B(0, 32 bits) ## cmt_pc
+        difftestExcpEvent.io.input.exceptionInst := cmt_inst
+
+      }
+
+      val difftestTrapEventConnect = new Area {
+        val difftestTrapEvent = DifftestTrapEvent()
+        difftestTrapEvent.io.input.clock    := io.input.aclk
+        difftestTrapEvent.io.input.coreid   := B(0, 8 bits)
+        difftestTrapEvent.io.input.valid    := trap
+        difftestTrapEvent.io.input.code     := trap_code(2 downto 0)
+        difftestTrapEvent.io.input.pc       := B(0, 32 bits) ## cmt_pc
+        difftestTrapEvent.io.input.cycleCnt := cycleCnt
+        difftestTrapEvent.io.input.instrCnt := instrCnt
+
+      }
+
+      val difftestStoreEventConnect = new Area {
+        val difftestStoreEvent = DifftestStoreEvent()
+        difftestStoreEvent.io.input.clock      := io.input.aclk
+        difftestStoreEvent.io.input.coreid     := B(0, 8 bits)
+        difftestStoreEvent.io.input.index      := B(0, 8 bits)
+        difftestStoreEvent.io.input.valid      := cmt_inst_st_en
+        difftestStoreEvent.io.input.storePAddr := B(0, 32 bits) ## cmt_st_paddr
+        difftestStoreEvent.io.input.storeVAddr := B(0, 32 bits) ## cmt_st_vaddr
+        difftestStoreEvent.io.input.storeData  := B(0, 32 bits) ## cmt_st_data
+
+      }
+
+      val difftestLoadEventConnect = new Area {
+        val difftestLoadEvent = DifftestLoadEvent()
+        difftestLoadEvent.io.input.clock  := io.input.aclk
+        difftestLoadEvent.io.input.coreid := B(0, 8 bits)
+        difftestLoadEvent.io.input.index  := B(0, 8 bits)
+        difftestLoadEvent.io.input.valid  := cmt_inst_ld_en
+        difftestLoadEvent.io.input.paddr  := B(0, 32 bits) ## cmt_ld_paddr
+        difftestLoadEvent.io.input.vaddr  := B(0, 32 bits) ## cmt_ld_vaddr
+
+      }
+
+      val difftestCSRRegStateConnect = new Area {
+        val difftestCSRRegState = DifftestCSRRegState()
+        difftestCSRRegState.io.input.clock     := io.input.aclk
+        difftestCSRRegState.io.input.coreid    := B(0, 8 bits)
+        difftestCSRRegState.io.input.crmd      := B(0, 32 bits) ## u_csr.io.output.csr_crmd_diff
+        difftestCSRRegState.io.input.prmd      := B(0, 32 bits) ## u_csr.io.output.csr_prmd_diff
+        difftestCSRRegState.io.input.euen      := B(0, 64 bits)
+        difftestCSRRegState.io.input.ecfg      := B(0, 32 bits) ## u_csr.io.output.csr_ectl_diff
+        difftestCSRRegState.io.input.estat     := B(0, 32 bits) ## u_csr.io.output.csr_estat_diff
+        difftestCSRRegState.io.input.era       := B(0, 32 bits) ## u_csr.io.output.csr_era_diff
+        difftestCSRRegState.io.input.badv      := B(0, 32 bits) ## u_csr.io.output.csr_badv_diff
+        difftestCSRRegState.io.input.eentry    := B(0, 32 bits) ## u_csr.io.output.csr_eentry_diff
+        difftestCSRRegState.io.input.tlbidx    := B(0, 32 bits) ## u_csr.io.output.csr_tlbidx_diff
+        difftestCSRRegState.io.input.tlbehi    := B(0, 32 bits) ## u_csr.io.output.csr_tlbehi_diff
+        difftestCSRRegState.io.input.tlbelo0   := B(0, 32 bits) ## u_csr.io.output.csr_tlbelo0_diff
+        difftestCSRRegState.io.input.tlbelo1   := B(0, 32 bits) ## u_csr.io.output.csr_tlbelo1_diff
+        difftestCSRRegState.io.input.asid      := B(0, 32 bits) ## u_csr.io.output.csr_asid_diff
+        difftestCSRRegState.io.input.pgdl      := B(0, 32 bits) ## u_csr.io.output.csr_pgdl_diff
+        difftestCSRRegState.io.input.pgdh      := B(0, 32 bits) ## u_csr.io.output.csr_pgdh_diff
+        difftestCSRRegState.io.input.save0     := B(0, 32 bits) ## u_csr.io.output.csr_save0_diff
+        difftestCSRRegState.io.input.save1     := B(0, 32 bits) ## u_csr.io.output.csr_save1_diff
+        difftestCSRRegState.io.input.save2     := B(0, 32 bits) ## u_csr.io.output.csr_save2_diff
+        difftestCSRRegState.io.input.save3     := B(0, 32 bits) ## u_csr.io.output.csr_save3_diff
+        difftestCSRRegState.io.input.tid       := B(0, 32 bits) ## u_csr.io.output.csr_tid_diff
+        difftestCSRRegState.io.input.tcfg      := B(0, 32 bits) ## u_csr.io.output.csr_tcfg_diff
+        difftestCSRRegState.io.input.tval      := B(0, 32 bits) ## u_csr.io.output.csr_tval_diff
+        difftestCSRRegState.io.input.ticlr     := B(0, 32 bits) ## u_csr.io.output.csr_ticlr_diff
+        difftestCSRRegState.io.input.llbctl    := B(0, 32 bits) ## u_csr.io.output.csr_llbctl_diff
+        difftestCSRRegState.io.input.tlbrentry := B(0, 32 bits) ## u_csr.io.output.csr_tlbrentry_diff
+        difftestCSRRegState.io.input.dmw0      := B(0, 32 bits) ## u_csr.io.output.csr_dmw0_diff
+        difftestCSRRegState.io.input.dmw1      := B(0, 32 bits) ## u_csr.io.output.csr_dmw1_diff
+
+      }
+
+      val difftestGRegStateConnect = new Area {
+        val difftestGRegState = DifftestGRegState()
+        difftestGRegState.io.input.clock  := io.input.aclk
+        difftestGRegState.io.input.coreid := B(0, 8 bits)
+        difftestGRegState.io.input.gpr_0  := B(0, 64 bits)
+        difftestGRegState.io.input.gpr_1  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(1)
+        difftestGRegState.io.input.gpr_2  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(2)
+        difftestGRegState.io.input.gpr_3  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(3)
+        difftestGRegState.io.input.gpr_4  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(4)
+        difftestGRegState.io.input.gpr_5  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(5)
+        difftestGRegState.io.input.gpr_6  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(6)
+        difftestGRegState.io.input.gpr_7  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(7)
+        difftestGRegState.io.input.gpr_8  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(8)
+        difftestGRegState.io.input.gpr_9  := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(9)
+        difftestGRegState.io.input.gpr_10 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(10)
+        difftestGRegState.io.input.gpr_11 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(11)
+        difftestGRegState.io.input.gpr_12 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(12)
+        difftestGRegState.io.input.gpr_13 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(13)
+        difftestGRegState.io.input.gpr_14 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(14)
+        difftestGRegState.io.input.gpr_15 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(15)
+        difftestGRegState.io.input.gpr_16 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(16)
+        difftestGRegState.io.input.gpr_17 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(17)
+        difftestGRegState.io.input.gpr_18 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(18)
+        difftestGRegState.io.input.gpr_19 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(19)
+        difftestGRegState.io.input.gpr_20 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(20)
+        difftestGRegState.io.input.gpr_21 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(21)
+        difftestGRegState.io.input.gpr_22 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(22)
+        difftestGRegState.io.input.gpr_23 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(23)
+        difftestGRegState.io.input.gpr_24 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(24)
+        difftestGRegState.io.input.gpr_25 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(25)
+        difftestGRegState.io.input.gpr_26 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(26)
+        difftestGRegState.io.input.gpr_27 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(27)
+        difftestGRegState.io.input.gpr_28 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(28)
+        difftestGRegState.io.input.gpr_29 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(29)
+        difftestGRegState.io.input.gpr_30 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(30)
+        difftestGRegState.io.input.gpr_31 := B(0, 32 bits) ## id_stage.io.output.rf_to_diff(31)
+
+      }
+
+    }
 
     // ------------------------------------------------------------- top io
-    io.arid    := axi_bridge.io.arid
-    io.araddr  := axi_bridge.io.araddr
-    io.arlen   := axi_bridge.io.arlen
-    io.arsize  := axi_bridge.io.arsize
-    io.arburst := axi_bridge.io.arburst
-    io.arlock  := axi_bridge.io.arlock
-    io.arcache := axi_bridge.io.arcache
-    io.arprot  := axi_bridge.io.arprot
-    io.arvalid := axi_bridge.io.arvalid
-    io.rready  := axi_bridge.io.rready
-    io.awid    := axi_bridge.io.awid
-    io.awaddr  := axi_bridge.io.awaddr
-    io.awlen   := axi_bridge.io.awlen
-    io.awsize  := axi_bridge.io.awsize
-    io.awburst := axi_bridge.io.awburst
-    io.awlock  := axi_bridge.io.awlock
-    io.awcache := axi_bridge.io.awcache
-    io.awprot  := axi_bridge.io.awprot
-    io.awvalid := axi_bridge.io.awvalid
-    io.wid     := axi_bridge.io.wid
-    io.wdata   := axi_bridge.io.wdata
-    io.wstrb   := axi_bridge.io.wstrb
-    io.wlast   := axi_bridge.io.wlast
-    io.wvalid  := axi_bridge.io.wvalid
-    io.bready  := axi_bridge.io.bready
+    val topAxiOutputConnect = new Area {
+      io.output.arid    := axi_bridge.io.output.arid
+      io.output.araddr  := axi_bridge.io.output.araddr
+      io.output.arlen   := axi_bridge.io.output.arlen
+      io.output.arsize  := axi_bridge.io.output.arsize
+      io.output.arburst := axi_bridge.io.output.arburst
+      io.output.arlock  := axi_bridge.io.output.arlock
+      io.output.arcache := axi_bridge.io.output.arcache
+      io.output.arprot  := axi_bridge.io.output.arprot
+      io.output.arvalid := axi_bridge.io.output.arvalid
+      io.output.rready  := axi_bridge.io.output.rready
+      io.output.awid    := axi_bridge.io.output.awid
+      io.output.awaddr  := axi_bridge.io.output.awaddr
+      io.output.awlen   := axi_bridge.io.output.awlen
+      io.output.awsize  := axi_bridge.io.output.awsize
+      io.output.awburst := axi_bridge.io.output.awburst
+      io.output.awlock  := axi_bridge.io.output.awlock
+      io.output.awcache := axi_bridge.io.output.awcache
+      io.output.awprot  := axi_bridge.io.output.awprot
+      io.output.awvalid := axi_bridge.io.output.awvalid
+      io.output.wid     := axi_bridge.io.output.wid
+      io.output.wdata   := axi_bridge.io.output.wdata
+      io.output.wstrb   := axi_bridge.io.output.wstrb
+      io.output.wlast   := axi_bridge.io.output.wlast
+      io.output.wvalid  := axi_bridge.io.output.wvalid
+      io.output.bready  := axi_bridge.io.output.bready
 
-    io.wb_valid := wb_stage.io.debug_ws_valid
-    io.rf_rdata := id_stage.io.debug_rf_rdata1
+    }
 
-    io.debug0_wb_pc       := wb_stage.io.debug_wb_pc
-    io.debug0_wb_rf_wen   := wb_stage.io.debug_wb_rf_wen
-    io.debug0_wb_rf_wnum  := wb_stage.io.debug_wb_rf_wnum
-    io.debug0_wb_rf_wdata := wb_stage.io.debug_wb_rf_wdata
-    io.debug0_wb_inst     := wb_stage.io.debug_wb_inst
-    io.debug1_wb_pc       := wb_stage.io.debug1_wb_pc
-    io.debug1_wb_rf_wen   := wb_stage.io.debug1_wb_rf_wen
-    io.debug1_wb_rf_wnum  := wb_stage.io.debug1_wb_rf_wnum
-    io.debug1_wb_rf_wdata := wb_stage.io.debug1_wb_rf_wdata
-    io.debug1_wb_inst     := wb_stage.io.debug1_wb_inst
+    val topDebugOutputConnect = new Area {
+      io.output.wb_valid := wb_stage.io.output.debug_ws_valid
+      io.output.rf_rdata := id_stage.io.output.debug_rf_rdata1
+
+      io.output.debug0_wb_pc       := wb_stage.io.output.debug_wb_pc
+      io.output.debug0_wb_rf_wen   := wb_stage.io.output.debug_wb_rf_wen
+      io.output.debug0_wb_rf_wnum  := wb_stage.io.output.debug_wb_rf_wnum
+      io.output.debug0_wb_rf_wdata := wb_stage.io.output.debug_wb_rf_wdata
+      io.output.debug0_wb_inst     := wb_stage.io.output.debug_wb_inst
+      io.output.debug1_wb_pc       := wb_stage.io.output.debug1_wb_pc
+      io.output.debug1_wb_rf_wen   := wb_stage.io.output.debug1_wb_rf_wen
+      io.output.debug1_wb_rf_wnum  := wb_stage.io.output.debug1_wb_rf_wnum
+      io.output.debug1_wb_rf_wdata := wb_stage.io.output.debug1_wb_rf_wdata
+      io.output.debug1_wb_inst     := wb_stage.io.output.debug1_wb_inst
+    }
   }
 }

@@ -1,6 +1,5 @@
 package nscscc2026
 
-/** Constants ported from mycpu.h / csr.h of openLA500. */
 object CpuDefs {
   // mycpu.h bus widths
   val BR_BUS_WD            = 33
@@ -37,3 +36,4 @@ object CpuDefs {
 
   val ESUBCODE_ADEF = 0x0
 }
+

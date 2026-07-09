@@ -19,3 +19,4 @@ object Tools {
   /** one_valid_16 / one_valid_32 : index of the lowest set bit */
   def firstOneIndex(in: Bits): Bits = OHToUInt(OHMasking.first(in)).asBits
 }
+

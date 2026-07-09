@@ -15,26 +15,29 @@ case class Btb() extends Component {
   noIoPrefix()
 
   val io = new Bundle {
-    // from/to if
-    val fetch_pc      = in  Bits(32 bits)
-    val fetch_en      = in  Bool()
-    val ret_pc        = out Bits(32 bits)
-    val taken         = out Bool()
-    val ret_en        = out Bool()
-    val ret_index     = out Bits(CpuDefs.BTB_INDEX_WD bits)
-    // from id
-    val operate_en    = in  Bool()
-    val operate_pc    = in  Bits(32 bits)
-    val operate_index = in  Bits(CpuDefs.BTB_INDEX_WD bits)
-    val pop_ras       = in  Bool()
-    val push_ras      = in  Bool()
-    val add_entry     = in  Bool()
-    val delete_entry  = in  Bool()
-    val pre_error     = in  Bool()
-    val pre_right     = in  Bool()
-    val target_error  = in  Bool()
-    val right_orien   = in  Bool()
-    val right_target  = in  Bits(32 bits)
+    val input = new Bundle {
+      val fetch_pc = in Bits(32 bits)
+      val fetch_en = in Bool()
+      val operate_en = in Bool()
+      val operate_pc = in Bits(32 bits)
+      val operate_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
+      val pop_ras = in Bool()
+      val push_ras = in Bool()
+      val add_entry = in Bool()
+      val delete_entry = in Bool()
+      val pre_error = in Bool()
+      val pre_right = in Bool()
+      val target_error = in Bool()
+      val right_orien = in Bool()
+      val right_target = in Bits(32 bits)
+    }
+
+    val output = new Bundle {
+      val ret_pc = out Bits(32 bits)
+      val taken = out Bool()
+      val ret_en = out Bool()
+      val ret_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
+    }
   }
 
   // --- memories / registers ---
@@ -110,13 +113,13 @@ case class Btb() extends Component {
     Mux(chooser(1), globalCounter(1), localCounter(1))
 
   // --- fetch pipeline registers ---
-  fetch_en_r := io.fetch_en
-  when(io.fetch_en) {
-    fetch_pc_r := io.fetch_pc
+  fetch_en_r := io.input.fetch_en
+  when(io.input.fetch_en) {
+    fetch_pc_r := io.input.fetch_pc
   }
 
   btb_untaken_entry_r   := btb_untaken_entry
-  btb_add_entry_r       := io.operate_en && !io.pop_ras && io.add_entry
+  btb_add_entry_r       := io.input.operate_en && !io.input.pop_ras && io.input.add_entry
   btb_add_entry_index_r := btb_add_entry_index
 
   // untaken entry list cal at previous clock
@@ -139,32 +142,32 @@ case class Btb() extends Component {
   ras_select_one_invalid_entry := Tools.firstOneIndex(~ras_valid)
   fetch_local_bht_index        := fetch_pc_r(8 downto 2)
   fetch_global_bht_index       := fetch_local_bht_index ^ global_history
-  operate_local_bht_index      := io.operate_pc(8 downto 2)
+  operate_local_bht_index      := io.input.operate_pc(8 downto 2)
   operate_global_bht_index     := operate_local_bht_index ^ global_history
-  bht_update_en                := io.add_entry || io.target_error || io.pre_error || io.pre_right
+  bht_update_en                := io.input.add_entry || io.input.target_error || io.input.pre_error || io.input.pre_right
   operate_local_taken          := local_bht_counter(operate_local_bht_index.asUInt)(1)
   operate_global_taken         := global_bht_counter(operate_global_bht_index.asUInt)(1)
 
   // --- BTB / RAS / valid update ---
-  when(io.operate_en && !io.pop_ras) {
-    when(io.delete_entry) {
-      btb_valid(io.operate_index.asUInt) := False
-    } elsewhen(io.add_entry) {
+  when(io.input.operate_en && !io.input.pop_ras) {
+    when(io.input.delete_entry) {
+      btb_valid(io.input.operate_index.asUInt) := False
+    } elsewhen(io.input.add_entry) {
       btb_valid(btb_add_entry_index.asUInt)   := True
-      btb_pc(btb_add_entry_index.asUInt)      := io.operate_pc(31 downto 2)
-      btb_target(btb_add_entry_index.asUInt)  := io.right_target(31 downto 2)
-    } elsewhen(io.target_error) {
-      btb_target(io.operate_index.asUInt)  := io.right_target(31 downto 2)
+      btb_pc(btb_add_entry_index.asUInt)      := io.input.operate_pc(31 downto 2)
+      btb_target(btb_add_entry_index.asUInt)  := io.input.right_target(31 downto 2)
+    } elsewhen(io.input.target_error) {
+      btb_target(io.input.operate_index.asUInt)  := io.input.right_target(31 downto 2)
     }
 
     when(bht_update_en) {
       local_bht_counter(operate_local_bht_index.asUInt) :=
-        satUpdate(local_bht_counter(operate_local_bht_index.asUInt), io.right_orien)
+        satUpdate(local_bht_counter(operate_local_bht_index.asUInt), io.input.right_orien)
       global_bht_counter(operate_global_bht_index.asUInt) :=
-        satUpdate(global_bht_counter(operate_global_bht_index.asUInt), io.right_orien)
+        satUpdate(global_bht_counter(operate_global_bht_index.asUInt), io.input.right_orien)
 
       when(operate_local_taken =/= operate_global_taken) {
-        when(operate_global_taken === io.right_orien) {
+        when(operate_global_taken === io.input.right_orien) {
           choice_counter(operate_local_bht_index.asUInt) :=
             satInc(choice_counter(operate_local_bht_index.asUInt))
         } otherwise {
@@ -173,12 +176,12 @@ case class Btb() extends Component {
         }
       }
 
-      global_history := global_history(CpuDefs.BTB_INDEX_WD - 2 downto 0) ## io.right_orien.asBits
+      global_history := global_history(CpuDefs.BTB_INDEX_WD - 2 downto 0) ## io.input.right_orien.asBits
     }
-  } elsewhen(io.operate_en && io.pop_ras) {
-    when(io.add_entry) {
+  } elsewhen(io.input.operate_en && io.input.pop_ras) {
+    when(io.input.add_entry) {
       ras_valid(ras_add_entry_index.asUInt) := True
-      ras_pc(ras_add_entry_index.asUInt)    := io.operate_pc(31 downto 2)
+      ras_pc(ras_add_entry_index.asUInt)    := io.input.operate_pc(31 downto 2)
     }
   }
 
@@ -215,22 +218,22 @@ case class Btb() extends Component {
     choice_counter(fetch_local_bht_index.asUInt)
   )
 
-  io.ret_pc := (Mux(ras_match, ras_top ## B"2'b00", B(0, 32 bits)) |
+  io.output.ret_pc := (Mux(ras_match, ras_top ## B"2'b00", B(0, 32 bits)) |
                 Mux(btb_match, btb_match_target ## B"2'b00", B(0, 32 bits)))
-  io.ret_en := btb_match || ras_match
-  io.taken  := (btb_match && btb_match_taken) || ras_match
-  io.ret_index := Mux(btb_match, btb_match_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
+  io.output.ret_en := btb_match || ras_match
+  io.output.taken  := (btb_match && btb_match_taken) || ras_match
+  io.output.ret_index := Mux(btb_match, btb_match_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
                   Mux(ras_match, B"3'b000" ## ras_match_index, B(0, CpuDefs.BTB_INDEX_WD bits))
 
   ras_full  := ras_ptr(3)
   ras_empty := ras_ptr.asUInt === 0
 
   // --- RAS stack pointer update ---
-  when(io.operate_en) {
-    when(io.push_ras && !ras_full) {
-      ras(ras_ptr.asUInt.resize(3 bits)) := (io.operate_pc(31 downto 2).asUInt + U(1)).asBits
+  when(io.input.operate_en) {
+    when(io.input.push_ras && !ras_full) {
+      ras(ras_ptr.asUInt.resize(3 bits)) := (io.input.operate_pc(31 downto 2).asUInt + U(1)).asBits
       ras_ptr := (ras_ptr.asUInt + 1).asBits
-    } elsewhen(io.pop_ras && !ras_empty) {
+    } elsewhen(io.input.pop_ras && !ras_empty) {
       ras_ptr := (ras_ptr.asUInt - 1).asBits
     }
   }
@@ -245,3 +248,4 @@ case class Btb() extends Component {
   fcsr(6) := fcsr(5) ^ fcsr(7)
   fcsr(7) := fcsr(6)
 }
+
