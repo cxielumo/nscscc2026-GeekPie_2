@@ -12,8 +12,10 @@ case class WbStage() extends Component {
     // from ms
     val ms_to_ws_valid    = in Bool ()
     val ms_to_ws_bus      = in Bits (CpuDefs.MS_TO_WS_BUS_WD bits)
+    val ms_slot1_to_ws_bus = in Bits (CpuDefs.SLOT1_PIPE_BUS_WD bits)
     // to rf: for write back
     val ws_to_rf_bus      = out Bits (CpuDefs.WS_TO_RF_BUS_WD bits)
+    val ws_to_rf_bus2     = out Bits (CpuDefs.WS_TO_RF_BUS_WD bits)
     // to ds
     val ws_to_ds_valid    = out Bool ()
     // exception
@@ -59,6 +61,7 @@ case class WbStage() extends Component {
     val real_mem_inst     = out Bool ()
     val real_br_pre       = out Bool ()
     val real_br_pre_error = out Bool ()
+    val real_valid2       = out Bool ()
     // debug
     val debug_ws_valid    = out Bool ()
     val debug_break_point = in Bool ()
@@ -68,6 +71,11 @@ case class WbStage() extends Component {
     val debug_wb_rf_wnum  = out Bits (5 bits)
     val debug_wb_rf_wdata = out Bits (32 bits)
     val debug_wb_inst     = out Bits (32 bits)
+    val debug1_wb_pc       = out Bits (32 bits)
+    val debug1_wb_rf_wen   = out Bits (4 bits)
+    val debug1_wb_rf_wnum  = out Bits (5 bits)
+    val debug1_wb_rf_wdata = out Bits (32 bits)
+    val debug1_wb_inst     = out Bits (32 bits)
     // difftest
     val ws_valid_diff        = out Bool ()
     val ws_cnt_inst_diff     = out Bool ()
@@ -89,6 +97,7 @@ case class WbStage() extends Component {
   val flush_sign = Bool()
 
   val ms_to_ws_bus_r = Reg(Bits(CpuDefs.MS_TO_WS_BUS_WD bits))
+  val ms_slot1_to_ws_bus_r = Reg(Bits(CpuDefs.SLOT1_PIPE_BUS_WD bits)) init 0
 
   // field extraction from ms_to_ws_bus_r (bit layout identical to Verilog)
   val ws_csr_data     = ms_to_ws_bus_r(492 downto 461) // for difftest
@@ -134,6 +143,12 @@ case class WbStage() extends Component {
   val ws_dest         = ms_to_ws_bus_r(68 downto 64)
   val ws_final_result = ms_to_ws_bus_r(63 downto 32)
   val ws_pc           = ms_to_ws_bus_r(31 downto 0)
+  val ws_slot1_valid  = ms_slot1_to_ws_bus_r(102)
+  val ws_slot1_gr_we  = ms_slot1_to_ws_bus_r(101)
+  val ws_slot1_dest   = ms_slot1_to_ws_bus_r(100 downto 96)
+  val ws_slot1_result = ms_slot1_to_ws_bus_r(95 downto 64)
+  val ws_slot1_inst   = ms_slot1_to_ws_bus_r(63 downto 32)
+  val ws_slot1_pc     = ms_slot1_to_ws_bus_r(31 downto 0)
 
   io.ws_to_ds_valid := ws_valid
 
@@ -145,6 +160,10 @@ case class WbStage() extends Component {
   io.ws_to_rf_bus := rf_we.asBits ## // 37:37
     rf_waddr ##                      // 36:32
     rf_wdata                         // 31:0
+  val rf2_we    = Bool()
+  val rf2_waddr = Bits(5 bits)
+  val rf2_wdata = Bits(32 bits)
+  io.ws_to_rf_bus2 := rf2_we.asBits ## rf2_waddr ## rf2_wdata
 
   ws_ready_go   := ~io.debug_break_point
   io.ws_allowin := !ws_valid || ws_ready_go
@@ -157,6 +176,7 @@ case class WbStage() extends Component {
 
   when(io.ms_to_ws_valid && io.ws_allowin) {
     ms_to_ws_bus_r := io.ms_to_ws_bus
+    ms_slot1_to_ws_bus_r := io.ms_slot1_to_ws_bus
   }
 
   io.real_br_inst      := ws_br_inst && io.real_valid
@@ -167,10 +187,14 @@ case class WbStage() extends Component {
   io.real_br_pre_error := ws_br_pre_error && io.real_valid
 
   io.real_valid := ws_valid & ~ws_excp // ws valid and no exception
+  io.real_valid2 := io.real_valid && ws_slot1_valid
 
   rf_we    := ws_gr_we & io.real_valid
   rf_waddr := ws_dest
   rf_wdata := ws_final_result
+  rf2_we    := ws_slot1_gr_we && io.real_valid2
+  rf2_waddr := ws_slot1_dest
+  rf2_wdata := ws_slot1_result
 
   io.excp_flush    := ws_excp & ws_valid
   io.ertn_flush    := ws_ertn & io.real_valid
@@ -272,6 +296,11 @@ case class WbStage() extends Component {
   io.debug_wb_rf_wdata := ws_final_result
   io.debug_wb_inst     := ws_inst
   io.debug_ws_valid    := ws_valid
+  io.debug1_wb_pc       := ws_slot1_pc
+  io.debug1_wb_rf_wen   := Mux(rf2_we, B"4'b1111", B"4'b0000")
+  io.debug1_wb_rf_wnum  := ws_slot1_dest
+  io.debug1_wb_rf_wdata := ws_slot1_result
+  io.debug1_wb_inst     := ws_slot1_inst
 
   io.ws_valid_diff        := io.real_valid
   io.ws_cnt_inst_diff     := ws_cnt_inst

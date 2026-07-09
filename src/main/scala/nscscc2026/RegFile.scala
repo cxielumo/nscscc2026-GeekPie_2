@@ -17,10 +17,19 @@ case class RegFile() extends Component {
     // READ PORT 2
     val raddr2 = in  Bits (5 bits)
     val rdata2 = out Bits (32 bits)
+    // READ PORT 3
+    val raddr3 = in  Bits (5 bits)
+    val rdata3 = out Bits (32 bits)
+    // READ PORT 4
+    val raddr4 = in  Bits (5 bits)
+    val rdata4 = out Bits (32 bits)
     // WRITE PORT
     val we    = in  Bool ()
     val waddr = in  Bits (5 bits)
     val wdata = in  Bits (32 bits)
+    val we2    = in  Bool ()
+    val waddr2 = in  Bits (5 bits)
+    val wdata2 = in  Bits (32 bits)
     val rf_o  = out Vec(Bits(32 bits), 32)
   }
 
@@ -30,16 +39,24 @@ case class RegFile() extends Component {
   when(io.we) {
     rf(io.waddr.asUInt) := io.wdata
   }
+  when(io.we2) {
+    rf(io.waddr2.asUInt) := io.wdata2
+  }
+
+  def readPort(addr: Bits): Bits = {
+    Mux(addr === 0, B(0, 32 bits),
+      Mux((addr === io.waddr2) && io.we2, io.wdata2,
+      Mux((addr === io.waddr) && io.we, io.wdata,
+          rf(addr.asUInt))))
+  }
 
   // READ OUT 1
-  io.rdata1 := Mux(io.raddr1 === 0, B(0, 32 bits),
-               Mux((io.raddr1 === io.waddr) && io.we, io.wdata,
-                   rf(io.raddr1.asUInt)))
+  io.rdata1 := readPort(io.raddr1)
 
   // READ OUT 2
-  io.rdata2 := Mux(io.raddr2 === 0, B(0, 32 bits),
-               Mux((io.raddr2 === io.waddr) && io.we, io.wdata,
-                   rf(io.raddr2.asUInt)))
+  io.rdata2 := readPort(io.raddr2)
+  io.rdata3 := readPort(io.raddr3)
+  io.rdata4 := readPort(io.raddr4)
 
   for(i <- 0 until 32) {
     io.rf_o(i) := rf(i)
