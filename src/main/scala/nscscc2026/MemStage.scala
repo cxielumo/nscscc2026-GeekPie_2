@@ -57,8 +57,10 @@ case class MemStage() extends Component {
       val mem_slot1_gr_we = in Bool()
       val mem_slot1_dest = in Bits(5 bits)
       val mem_slot1_result = in Bits(32 bits)
+      val mem_slot1_mul_op = in Bits(4 bits)
       val mem_slot1_inst = in Bits(32 bits)
       val mem_slot1_pc = in Bits(32 bits)
+      val mem_slot1_older = in Bool()
       val div_result = in Bits(32 bits)
       val mod_result = in Bits(32 bits)
       val mul_result = in Bits(64 bits)
@@ -142,6 +144,7 @@ case class MemStage() extends Component {
       val wb_slot1_result = out Bits(32 bits)
       val wb_slot1_inst = out Bits(32 bits)
       val wb_slot1_pc = out Bits(32 bits)
+      val wb_slot1_older = out Bool()
       val mem_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem_slot1_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem_to_id_valid = out Bool()
@@ -212,8 +215,10 @@ case class MemStage() extends Component {
   val mem_slot1_gr_we = exe_to_mem_reg.io.output.mem_slot1_gr_we
   val mem_slot1_dest = exe_to_mem_reg.io.output.mem_slot1_dest
   val mem_slot1_result = exe_to_mem_reg.io.output.mem_slot1_result
+  val mem_slot1_mul_op = exe_to_mem_reg.io.output.mem_slot1_mul_op
   val mem_slot1_inst = exe_to_mem_reg.io.output.mem_slot1_inst
   val mem_slot1_pc = exe_to_mem_reg.io.output.mem_slot1_pc
+  val mem_slot1_older = exe_to_mem_reg.io.output.mem_slot1_older
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
   val tmp_data_index   = Reg(Bits(8 bits))
@@ -364,15 +369,23 @@ case class MemStage() extends Component {
                              mem_dest        ##  // 36:32
                              mem_final_result    // 31:0
 
+  val mem_slot1_final_result =
+    Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
+    Mux(mem_slot1_mul_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
+    Mux(mem_slot1_mul_op(2), io.input.div_result, B(0, 32 bits)) |
+    Mux(mem_slot1_mul_op(3), io.input.mod_result, B(0, 32 bits)) |
+    Mux(!mem_slot1_mul_op.orR, mem_slot1_result, B(0, 32 bits))
+
   val mem_slot1_dest_zero = mem_slot1_dest === B"5'b00000"
   val mem_slot1_forward_enable = mem_slot1_gr_we && !mem_slot1_dest_zero && mem_slot1_valid && mem_valid
-  io.output.mem_slot1_to_id_forward_bus := False ## mem_slot1_forward_enable ## mem_slot1_dest ## mem_slot1_result
+  io.output.mem_slot1_to_id_forward_bus := False ## mem_slot1_forward_enable ## mem_slot1_dest ## mem_slot1_final_result
   io.output.wb_slot1_valid  := mem_slot1_valid
   io.output.wb_slot1_gr_we  := mem_slot1_gr_we
   io.output.wb_slot1_dest   := mem_slot1_dest
-  io.output.wb_slot1_result := mem_slot1_result
+  io.output.wb_slot1_result := mem_slot1_final_result
   io.output.wb_slot1_inst   := mem_slot1_inst
   io.output.wb_slot1_pc     := mem_slot1_pc
+  io.output.wb_slot1_older  := mem_slot1_older
 
   // -------------------------------------------------------------- registers
   exe_to_mem_reg.io.input.flush            := flush_sign
@@ -425,8 +438,10 @@ case class MemStage() extends Component {
   exe_to_mem_reg.io.input.mem_slot1_gr_we := io.input.mem_slot1_gr_we
   exe_to_mem_reg.io.input.mem_slot1_dest := io.input.mem_slot1_dest
   exe_to_mem_reg.io.input.mem_slot1_result := io.input.mem_slot1_result
+  exe_to_mem_reg.io.input.mem_slot1_mul_op := io.input.mem_slot1_mul_op
   exe_to_mem_reg.io.input.mem_slot1_inst := io.input.mem_slot1_inst
   exe_to_mem_reg.io.input.mem_slot1_pc := io.input.mem_slot1_pc
+  exe_to_mem_reg.io.input.mem_slot1_older := io.input.mem_slot1_older
 
   when((mem_ready_go && io.input.wb_allowin) || flush_sign) {
     data_rd_buff     := B(0, 32 bits)

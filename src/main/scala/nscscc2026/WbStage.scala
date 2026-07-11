@@ -58,6 +58,7 @@ case class WbStage() extends Component {
       val wb_slot1_result = in Bits(32 bits)
       val wb_slot1_inst = in Bits(32 bits)
       val wb_slot1_pc = in Bits(32 bits)
+      val wb_slot1_older = in Bool()
       val debug_break_point = in Bool ()
     }
 
@@ -186,6 +187,7 @@ case class WbStage() extends Component {
   val wb_slot1_result = mem_to_wb_reg.io.output.wb_slot1_result
   val wb_slot1_inst = mem_to_wb_reg.io.output.wb_slot1_inst
   val wb_slot1_pc = mem_to_wb_reg.io.output.wb_slot1_pc
+  val wb_slot1_older = mem_to_wb_reg.io.output.wb_slot1_older
 
   io.output.invtlb_vpn    := wb_invtlb_vpn
   io.output.invtlb_asid   := wb_invtlb_asid
@@ -262,6 +264,7 @@ case class WbStage() extends Component {
   mem_to_wb_reg.io.input.wb_slot1_result := io.input.wb_slot1_result
   mem_to_wb_reg.io.input.wb_slot1_inst := io.input.wb_slot1_inst
   mem_to_wb_reg.io.input.wb_slot1_pc := io.input.wb_slot1_pc
+  mem_to_wb_reg.io.input.wb_slot1_older := io.input.wb_slot1_older
 
   io.output.real_br_inst      := wb_br_inst && io.output.real_valid
   io.output.real_icache_miss  := wb_icache_miss && io.output.real_valid
@@ -273,12 +276,12 @@ case class WbStage() extends Component {
   io.output.real_valid := wb_valid & ~wb_excp // wb valid and no exception
   io.output.real_valid2 := io.output.real_valid && wb_slot1_valid
 
-  rf_we    := wb_gr_we & io.output.real_valid
-  rf_waddr := wb_dest
-  rf_wdata := wb_final_result
-  rf2_we    := wb_slot1_gr_we && io.output.real_valid2
-  rf2_waddr := wb_slot1_dest
-  rf2_wdata := wb_slot1_result
+  rf_we    := Mux(wb_slot1_older, wb_slot1_gr_we && io.output.real_valid2, wb_gr_we && io.output.real_valid)
+  rf_waddr := Mux(wb_slot1_older, wb_slot1_dest, wb_dest)
+  rf_wdata := Mux(wb_slot1_older, wb_slot1_result, wb_final_result)
+  rf2_we    := Mux(wb_slot1_older, wb_gr_we && io.output.real_valid, wb_slot1_gr_we && io.output.real_valid2)
+  rf2_waddr := Mux(wb_slot1_older, wb_dest, wb_slot1_dest)
+  rf2_wdata := Mux(wb_slot1_older, wb_final_result, wb_slot1_result)
 
   io.output.excp_flush    := wb_excp & wb_valid
   io.output.ertn_flush    := wb_ertn & io.output.real_valid
@@ -374,17 +377,17 @@ case class WbStage() extends Component {
   io.output.invtlb_op := wb_dest
 
   // debug info generate
-  io.output.debug_wb_pc       := wb_pc
+  io.output.debug_wb_pc       := Mux(wb_slot1_older, wb_slot1_pc, wb_pc)
   io.output.debug_wb_rf_wen   := Mux(rf_we, B"4'b1111", B"4'b0000")
-  io.output.debug_wb_rf_wnum  := wb_dest
-  io.output.debug_wb_rf_wdata := wb_final_result
-  io.output.debug_wb_inst     := wb_inst
+  io.output.debug_wb_rf_wnum  := rf_waddr
+  io.output.debug_wb_rf_wdata := rf_wdata
+  io.output.debug_wb_inst     := Mux(wb_slot1_older, wb_slot1_inst, wb_inst)
   io.output.debug_ws_valid    := wb_valid
-  io.output.debug1_wb_pc       := wb_slot1_pc
+  io.output.debug1_wb_pc       := Mux(wb_slot1_older, wb_pc, wb_slot1_pc)
   io.output.debug1_wb_rf_wen   := Mux(rf2_we, B"4'b1111", B"4'b0000")
-  io.output.debug1_wb_rf_wnum  := wb_slot1_dest
-  io.output.debug1_wb_rf_wdata := wb_slot1_result
-  io.output.debug1_wb_inst     := wb_slot1_inst
+  io.output.debug1_wb_rf_wnum  := rf2_waddr
+  io.output.debug1_wb_rf_wdata := rf2_wdata
+  io.output.debug1_wb_inst     := Mux(wb_slot1_older, wb_inst, wb_slot1_inst)
 
   io.output.wb_valid_diff        := io.output.real_valid
   io.output.wb_cnt_inst_diff     := wb_cnt_inst

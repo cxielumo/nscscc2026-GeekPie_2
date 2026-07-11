@@ -295,7 +295,7 @@ case class Btb() extends Component {
     }
   }
 
-  // --- CAM match combinational logic ---
+  // --- CAM 3伟大的踩踩踩嘻嘻嘻才match combinational logic ---
   for (i <- 0 until CpuDefs.BTB_ENTRY_NUM) {
     btb_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === btb_pc(i)) && btb_valid(i))
   }

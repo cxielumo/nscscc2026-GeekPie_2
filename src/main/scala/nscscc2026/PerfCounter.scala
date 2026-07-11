@@ -32,7 +32,7 @@ case class PerfCounter() extends Component {
   when(io.input.dcache_miss)  { dcache_miss_counter  := dcache_miss_counter  + 1 }
   when(io.input.icache_miss)  { icache_miss_counter  := icache_miss_counter  + 1 }
   when(io.input.commit_inst || io.input.commit_inst2)  {
-    commit_inst_counter := commit_inst_counter + io.input.commit_inst.asUInt.resize(32) + io.input.commit_inst2.asUInt.resize(32)
+    commit_inst_counter := commit_inst_counter +  io.input.commit_inst.asUInt.resize(32) + io.input.commit_inst2.asUInt.resize(32)
   }
   when(io.input.br_inst)      { br_inst_counter      := br_inst_counter      + 1 }
   when(io.input.mem_inst)     { mem_inst_counter     := mem_inst_counter     + 1 }

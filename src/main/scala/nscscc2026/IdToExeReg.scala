@@ -62,10 +62,13 @@ case class IdToExeReg() extends Component {
       val exe_slot1_alu_op = in Bits(14 bits)
       val exe_slot1_src1 = in Bits(32 bits)
       val exe_slot1_src2 = in Bits(32 bits)
+      val exe_slot1_mul_op = in Bits(4 bits)
+      val exe_slot1_mul_sign = in Bool()
       val exe_slot1_gr_we = in Bool()
       val exe_slot1_dest = in Bits(5 bits)
       val exe_slot1_inst = in Bits(32 bits)
       val exe_slot1_pc = in Bits(32 bits)
+      val exe_slot1_older = in Bool()
     }
 
     val output = new Bundle {
@@ -124,10 +127,13 @@ case class IdToExeReg() extends Component {
       val exe_slot1_alu_op = out Bits(14 bits)
       val exe_slot1_src1 = out Bits(32 bits)
       val exe_slot1_src2 = out Bits(32 bits)
+      val exe_slot1_mul_op = out Bits(4 bits)
+      val exe_slot1_mul_sign = out Bool()
       val exe_slot1_gr_we = out Bool()
       val exe_slot1_dest = out Bits(5 bits)
       val exe_slot1_inst = out Bits(32 bits)
       val exe_slot1_pc = out Bits(32 bits)
+      val exe_slot1_older = out Bool()
     }
   }
 
@@ -186,10 +192,13 @@ case class IdToExeReg() extends Component {
   val exe_slot1_alu_op = Reg(Bits(14 bits)) init 0
   val exe_slot1_src1 = Reg(Bits(32 bits)) init 0
   val exe_slot1_src2 = Reg(Bits(32 bits)) init 0
+  val exe_slot1_mul_op = Reg(Bits(4 bits)) init 0
+  val exe_slot1_mul_sign = Reg(Bool()) init False
   val exe_slot1_gr_we = Reg(Bool()) init False
   val exe_slot1_dest = Reg(Bits(5 bits)) init 0
   val exe_slot1_inst = Reg(Bits(32 bits)) init 0
   val exe_slot1_pc = Reg(Bits(32 bits)) init 0
+  val exe_slot1_older = Reg(Bool()) init False
 
   when(io.input.flush) {
     exe_valid := False
@@ -253,10 +262,13 @@ case class IdToExeReg() extends Component {
     exe_slot1_alu_op := io.input.exe_slot1_alu_op
     exe_slot1_src1 := io.input.exe_slot1_src1
     exe_slot1_src2 := io.input.exe_slot1_src2
+    exe_slot1_mul_op := io.input.exe_slot1_mul_op
+    exe_slot1_mul_sign := io.input.exe_slot1_mul_sign
     exe_slot1_gr_we := io.input.exe_slot1_gr_we
     exe_slot1_dest := io.input.exe_slot1_dest
     exe_slot1_inst := io.input.exe_slot1_inst
     exe_slot1_pc := io.input.exe_slot1_pc
+    exe_slot1_older := io.input.exe_slot1_older
   }
 
   io.output.exe_valid := exe_valid
@@ -314,9 +326,12 @@ case class IdToExeReg() extends Component {
   io.output.exe_slot1_alu_op := exe_slot1_alu_op
   io.output.exe_slot1_src1 := exe_slot1_src1
   io.output.exe_slot1_src2 := exe_slot1_src2
+  io.output.exe_slot1_mul_op := exe_slot1_mul_op
+  io.output.exe_slot1_mul_sign := exe_slot1_mul_sign
   io.output.exe_slot1_gr_we := exe_slot1_gr_we
   io.output.exe_slot1_dest := exe_slot1_dest
   io.output.exe_slot1_inst := exe_slot1_inst
   io.output.exe_slot1_pc := exe_slot1_pc
+  io.output.exe_slot1_older := exe_slot1_older
 }
 

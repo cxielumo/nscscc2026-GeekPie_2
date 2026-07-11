@@ -158,6 +158,46 @@ case class IfStage() extends Component {
     ((op_31_26_d(0x05) | op_31_26_d(0x06) | op_31_26_d(0x07)) & !inst(25))
   }
 
+  def isMul(inst: Bits): Bool = {
+    val op_31_26 = inst(31 downto 26)
+    val op_25_22 = inst(25 downto 22)
+    val op_21_20 = inst(21 downto 20)
+    val op_19_15 = inst(19 downto 15)
+    val op_31_26_d = Tools.decode(op_31_26)
+    val op_25_22_d = Tools.decode(op_25_22)
+    val op_21_20_d = Tools.decode(op_21_20)
+    val op_19_15_d = Tools.decode(op_19_15)
+
+    op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
+      (op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))
+  }
+
+  def isBru(inst: Bits): Bool = {
+    val op_31_26_d = Tools.decode(inst(31 downto 26))
+    op_31_26_d(0x13) | op_31_26_d(0x14) | op_31_26_d(0x15) |
+    op_31_26_d(0x16) | op_31_26_d(0x17) | op_31_26_d(0x18) |
+    op_31_26_d(0x19) | op_31_26_d(0x1a) | op_31_26_d(0x1b)
+  }
+
+  def isBl(inst: Bits): Bool = Tools.decode(inst(31 downto 26))(0x15)
+
+  def isJirl(inst: Bits): Bool = Tools.decode(inst(31 downto 26))(0x13)
+
+  def isAgu(inst: Bits): Bool = {
+    val op_31_26_d = Tools.decode(inst(31 downto 26))
+    val op_25_22_d = Tools.decode(inst(25 downto 22))
+    op_31_26_d(0x0a) &
+      (op_25_22_d(0x0) | op_25_22_d(0x1) | op_25_22_d(0x2) |
+       op_25_22_d(0x4) | op_25_22_d(0x5) | op_25_22_d(0x6) |
+       op_25_22_d(0x8) | op_25_22_d(0x9))
+  }
+
+  def writesSlot0Dest(inst: Bits): Bool = isSimpleAlu(inst) | isBl(inst) | isJirl(inst) | isAgu(inst)
+
+  def isSlot0Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isBru(inst) | isAgu(inst)
+
+  def isSlot1Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst)
+
   def needRj(inst: Bits): Bool = {
     val op_31_26 = inst(31 downto 26)
     val op_25_22 = inst(25 downto 22)
@@ -172,7 +212,7 @@ case class IfStage() extends Component {
       (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
        op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
        op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
-       op_19_15_d(0x10))) |
+       op_19_15_d(0x10) | op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))) |
     (op_31_26_d(0x00) & (op_25_22_d(0x8) | op_25_22_d(0x9) | op_25_22_d(0xa) |
       op_25_22_d(0xd) | op_25_22_d(0xe) | op_25_22_d(0xf))) |
     (op_31_26_d(0x00) & op_25_22_d(0x1) & op_21_20_d(0x0) &
@@ -193,19 +233,19 @@ case class IfStage() extends Component {
       (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
        op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
        op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
-       op_19_15_d(0x10))
+       op_19_15_d(0x10) | op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))
   }
 
-  val pairDest0 = if_inst(4 downto 0)
+  val pairDest0 = Mux(isBl(if_inst), B(1, 5 bits), if_inst(4 downto 0))
+  val pairDest0Valid = writesSlot0Dest(if_inst) && (pairDest0 =/= B(0, 5 bits))
   val pairRj1   = if_inst_next(9 downto 5)
   val pairRk1   = if_inst_next(14 downto 10)
   val if_static_pair_valid = if_inst_next_valid &&
-                             isSimpleAlu(if_inst) &&
-                             isSimpleAlu(if_inst_next) &&
-                             (pairDest0 =/= B(0, 5 bits)) &&
-                             !(needRj(if_inst_next) && (pairRj1 === pairDest0)) &&
-                             !(needRk(if_inst_next) && (pairRk1 === pairDest0)) &&
-                             (if_inst_next(4 downto 0) =/= pairDest0)
+                             isSlot0Pairable(if_inst) &&
+                             isSlot1Pairable(if_inst_next) &&
+                             !(pairDest0Valid && needRj(if_inst_next) && (pairRj1 === pairDest0)) &&
+                             !(pairDest0Valid && needRk(if_inst_next) && (pairRk1 === pairDest0)) &&
+                             !(pairDest0Valid && (if_inst_next(4 downto 0) === pairDest0))
 
   // uncache / addr-trans mode judgement
   val da_mode = io.input.csr_da && !io.input.csr_pg

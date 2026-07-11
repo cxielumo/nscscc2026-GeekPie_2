@@ -55,8 +55,10 @@ case class ExeToMemReg() extends Component {
       val mem_slot1_gr_we = in Bool()
       val mem_slot1_dest = in Bits(5 bits)
       val mem_slot1_result = in Bits(32 bits)
+      val mem_slot1_mul_op = in Bits(4 bits)
       val mem_slot1_inst = in Bits(32 bits)
       val mem_slot1_pc = in Bits(32 bits)
+      val mem_slot1_older = in Bool()
     }
 
     val output = new Bundle {
@@ -108,8 +110,10 @@ case class ExeToMemReg() extends Component {
       val mem_slot1_gr_we = out Bool()
       val mem_slot1_dest = out Bits(5 bits)
       val mem_slot1_result = out Bits(32 bits)
+      val mem_slot1_mul_op = out Bits(4 bits)
       val mem_slot1_inst = out Bits(32 bits)
       val mem_slot1_pc = out Bits(32 bits)
+      val mem_slot1_older = out Bool()
     }
   }
 
@@ -161,8 +165,10 @@ case class ExeToMemReg() extends Component {
   val mem_slot1_gr_we = Reg(Bool()) init False
   val mem_slot1_dest = Reg(Bits(5 bits)) init 0
   val mem_slot1_result = Reg(Bits(32 bits)) init 0
+  val mem_slot1_mul_op = Reg(Bits(4 bits)) init 0
   val mem_slot1_inst = Reg(Bits(32 bits)) init 0
   val mem_slot1_pc = Reg(Bits(32 bits)) init 0
+  val mem_slot1_older = Reg(Bool()) init False
 
   when(io.input.flush) {
     mem_valid := False
@@ -219,8 +225,10 @@ case class ExeToMemReg() extends Component {
     mem_slot1_gr_we := io.input.mem_slot1_gr_we
     mem_slot1_dest := io.input.mem_slot1_dest
     mem_slot1_result := io.input.mem_slot1_result
+    mem_slot1_mul_op := io.input.mem_slot1_mul_op
     mem_slot1_inst := io.input.mem_slot1_inst
     mem_slot1_pc := io.input.mem_slot1_pc
+    mem_slot1_older := io.input.mem_slot1_older
   }
 
   io.output.mem_valid := mem_valid
@@ -271,7 +279,9 @@ case class ExeToMemReg() extends Component {
   io.output.mem_slot1_gr_we := mem_slot1_gr_we
   io.output.mem_slot1_dest := mem_slot1_dest
   io.output.mem_slot1_result := mem_slot1_result
+  io.output.mem_slot1_mul_op := mem_slot1_mul_op
   io.output.mem_slot1_inst := mem_slot1_inst
   io.output.mem_slot1_pc := mem_slot1_pc
+  io.output.mem_slot1_older := mem_slot1_older
 }
 

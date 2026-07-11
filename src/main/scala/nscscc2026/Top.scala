@@ -90,8 +90,6 @@ case class Top() extends Component {
     val if_stage     = IfStage()
     val id_stage     = IdStage()
     val exe_stage    = ExeStage()
-    val u_div        = Div()
-    val u_mul        = Mul()
     val mem_stage    = MemStage()
     val wb_stage     = WbStage()
     val u_csr        = Csr(CpuDefs.TLBNUM)
@@ -254,11 +252,13 @@ case class Top() extends Component {
       exe_stage.io.input.id_slot1_alu_op := id_stage.io.output.id_slot1_alu_op
       exe_stage.io.input.id_slot1_src1   := id_stage.io.output.id_slot1_src1
       exe_stage.io.input.id_slot1_src2   := id_stage.io.output.id_slot1_src2
+      exe_stage.io.input.id_slot1_mul_op := id_stage.io.output.id_slot1_mul_op
+      exe_stage.io.input.id_slot1_mul_sign := id_stage.io.output.id_slot1_mul_sign
       exe_stage.io.input.id_slot1_gr_we  := id_stage.io.output.id_slot1_gr_we
       exe_stage.io.input.id_slot1_dest   := id_stage.io.output.id_slot1_dest
       exe_stage.io.input.id_slot1_inst   := id_stage.io.output.id_slot1_inst
       exe_stage.io.input.id_slot1_pc     := id_stage.io.output.id_slot1_pc
-      exe_stage.io.input.div_complete   := u_div.io.output.complete
+      exe_stage.io.input.id_slot1_older  := id_stage.io.output.id_slot1_older
       exe_stage.io.input.excp_flush     := wb_stage.io.output.excp_flush
       exe_stage.io.input.ertn_flush     := wb_stage.io.output.ertn_flush
       exe_stage.io.input.refetch_flush  := wb_stage.io.output.refetch_flush
@@ -269,21 +269,6 @@ case class Top() extends Component {
       exe_stage.io.input.csr_vppn       := u_csr.io.output.vppn_out
       exe_stage.io.input.mem_wr_tlbehi   := mem_stage.io.output.mem_wr_tlbehi
       exe_stage.io.input.mem_flush       := mem_stage.io.output.mem_flush
-
-    }
-
-    val divConnect = new Area {
-      u_div.io.input.div        := exe_stage.io.output.exe_div_enable
-      u_div.io.input.div_signed := exe_stage.io.output.exe_mul_div_sign
-      u_div.io.input.x          := exe_stage.io.output.exe_rj_value
-      u_div.io.input.y          := exe_stage.io.output.exe_rkd_value
-
-    }
-
-    val mulConnect = new Area {
-      u_mul.io.input.mul_signed := exe_stage.io.output.exe_mul_div_sign
-      u_mul.io.input.x          := exe_stage.io.output.exe_rj_value
-      u_mul.io.input.y          := exe_stage.io.output.exe_rkd_value
 
     }
 
@@ -338,11 +323,13 @@ case class Top() extends Component {
       mem_stage.io.input.mem_slot1_gr_we := exe_stage.io.output.mem_slot1_gr_we
       mem_stage.io.input.mem_slot1_dest := exe_stage.io.output.mem_slot1_dest
       mem_stage.io.input.mem_slot1_result := exe_stage.io.output.mem_slot1_result
+      mem_stage.io.input.mem_slot1_mul_op := exe_stage.io.output.mem_slot1_mul_op
       mem_stage.io.input.mem_slot1_inst := exe_stage.io.output.mem_slot1_inst
       mem_stage.io.input.mem_slot1_pc := exe_stage.io.output.mem_slot1_pc
-      mem_stage.io.input.div_result          := u_div.io.output.s
-      mem_stage.io.input.mod_result          := u_div.io.output.r
-      mem_stage.io.input.mul_result          := u_mul.io.output.result
+      mem_stage.io.input.mem_slot1_older := exe_stage.io.output.mem_slot1_older
+      mem_stage.io.input.div_result          := exe_stage.io.output.div_result
+      mem_stage.io.input.mod_result          := exe_stage.io.output.mod_result
+      mem_stage.io.input.mul_result          := exe_stage.io.output.mul_result
       mem_stage.io.input.excp_flush          := wb_stage.io.output.excp_flush
       mem_stage.io.input.ertn_flush          := wb_stage.io.output.ertn_flush
       mem_stage.io.input.refetch_flush       := wb_stage.io.output.refetch_flush
@@ -424,6 +411,7 @@ case class Top() extends Component {
       wb_stage.io.input.wb_slot1_result := mem_stage.io.output.wb_slot1_result
       wb_stage.io.input.wb_slot1_inst := mem_stage.io.output.wb_slot1_inst
       wb_stage.io.input.wb_slot1_pc := mem_stage.io.output.wb_slot1_pc
+      wb_stage.io.input.wb_slot1_older := mem_stage.io.output.wb_slot1_older
       wb_stage.io.input.debug_break_point := io.input.break_point
 
     }
@@ -679,7 +667,7 @@ case class Top() extends Component {
           trap             := False
           trap_code        := id_stage.io.output.rf_to_diff(10)(7 downto 0)
           cycleCnt         := (cycleCnt.asUInt + 1).asBits
-          instrCnt         := (instrCnt.asUInt + wb_stage.io.output.wb_valid_diff.asUInt.resize(64) + wb_stage.io.output.real_valid2.asUInt.resize(64)).asBits
+          instrCnt         := 1
         }
 
       }
