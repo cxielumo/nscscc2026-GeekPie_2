@@ -113,6 +113,7 @@ case class DCache() extends Component {
   val main_lookup2lookup = Bool()
 
   val main_state_is_idle    = Bool()
+  val main_state_is_translate = Bool()
   val main_state_is_lookup  = Bool()
   val main_state_is_miss    = Bool()
   val main_state_is_replace = Bool()
@@ -140,15 +141,16 @@ case class DCache() extends Component {
   val req_or_inst_valid = Bool()
 
   // localparam state encodings
-  val main_idle    = B"5'b00001"
-  val main_lookup  = B"5'b00010"
-  val main_miss    = B"5'b00100"
-  val main_replace = B"5'b01000"
-  val main_refill  = B"5'b10000"
+  val main_idle      = B"6'b000001"
+  val main_translate = B"6'b000010"
+  val main_lookup    = B"6'b000100"
+  val main_miss      = B"6'b001000"
+  val main_replace   = B"6'b010000"
+  val main_refill    = B"6'b100000"
   val write_buffer_idle  = B"1'b0"
   val write_buffer_write = B"1'b1"
 
-  val main_state         = Reg(Bits(5 bits)) init (main_idle)
+  val main_state         = Reg(Bits(6 bits)) init (main_idle)
   val write_buffer_state = Reg(Bits(1 bit)) init (write_buffer_idle)
 
   val rd_req_buffer = Reg(Bool()) init (False)
@@ -164,7 +166,7 @@ case class DCache() extends Component {
   switch(main_state) {
     is(main_idle) {
       when(req_or_inst_valid && main_idle2lookup) {
-        main_state := main_lookup
+        main_state := main_translate
 
         request_buffer_op     := io.input.op
         request_buffer_preld  := io.input.preld_en
@@ -178,34 +180,28 @@ case class DCache() extends Component {
         request_buffer_dcacop        := io.input.dcacop_op_en
       }
     }
-    is(main_lookup) {
-      when(req_or_inst_valid && main_lookup2lookup) {
+    is(main_translate) {
+      when(cancel_req) {
+        main_state := main_idle
+      }.otherwise {
         main_state := main_lookup
-
-        request_buffer_op     := io.input.op
-        request_buffer_preld  := io.input.preld_en
-        request_buffer_size   := io.input.size
-        request_buffer_index  := io.input.index
-        request_buffer_offset := io.input.offset
-        request_buffer_wstrb  := io.input.wstrb
-        request_buffer_wdata  := io.input.wdata
-
-        request_buffer_cacop_op_mode := io.input.cacop_op_mode
-        request_buffer_dcacop        := io.input.dcacop_op_en
-      } elsewhen (cancel_req) {
+        request_buffer_tag        := io.input.tag
+        request_buffer_uncache_en := request_uncache_en
+      }
+    }
+    is(main_lookup) {
+      when(cancel_req) {
         main_state := main_idle
       } elsewhen (!cache_hit) {
         // uncache wr --> wr_req 1
         // uncache rd, cacop(code==0) --> wr_req 0
         // cacop(code==1, 2), cache st, cache ld --> wr_req (dirty && valid)
-        when(uncache_wr || ((replace_d && replace_v) && (!request_uncache_en || cacop_op_mode2_hit_wr) && !cacop_op_mode0)) {
+        when(uncache_wr || ((replace_d && replace_v) && (!request_buffer_uncache_en || cacop_op_mode2_hit_wr) && !cacop_op_mode0)) {
           main_state := main_miss
         } otherwise {
           main_state := main_replace
         }
 
-        request_buffer_tag           := io.input.tag
-        request_buffer_uncache_en    := request_uncache_en
         uncache_wr_buffer            := uncache_wr
         miss_buffer_replace_way      := replace_way
         cacop_op_mode2_hit_wr_buffer := cacop_op_mode2_hit_wr
@@ -282,17 +278,17 @@ case class DCache() extends Component {
 
   // tag compare
   for (i <- 0 until 2) {
-    way_hit(i) := way_tagv_douta(i)(0) && (io.input.tag === way_tagv_douta(i)(20 downto 1)) // this signal will not maintain
+    way_hit(i) := way_tagv_douta(i)(0) && (request_buffer_tag === way_tagv_douta(i)(20 downto 1))
   }
 
-  cache_hit := way_hit.orR && !(io.input.uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
+  cache_hit := way_hit.orR && !(request_buffer_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
   // when cache inst op mode2 no hit, main state machine will still go a round. implement easy.
 
   main_lookup2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
     !(request_buffer_op && !io.input.op && ((request_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
     cache_hit
 
-  addr_ok    := (main_state_is_idle && main_idle2lookup) || (main_state_is_lookup && main_lookup2lookup) // request can be get
+  addr_ok    := main_state_is_idle && main_idle2lookup
   io.output.addr_ok := addr_ok
 
   // data select
@@ -307,7 +303,7 @@ case class DCache() extends Component {
 
   request_uncache_en := io.input.uncache_en && !request_buffer_dcacop
 
-  uncache_wr := request_uncache_en && request_buffer_op && !cacop_op_mode1 && !cacop_op_mode2_hit_wr
+  uncache_wr := request_buffer_uncache_en && request_buffer_op && !cacop_op_mode1 && !cacop_op_mode2_hit_wr
   // data_ok logic
 
   chosen_way := Tools.decode(B"1'b0" ## random_val(0))
@@ -433,7 +429,7 @@ case class DCache() extends Component {
 
     /*===============================bank ena logic=================================*/
 
-    way_bank_ena(i)(j) := (!(request_buffer_uncache_en || cacop_op_mode0)) || main_state_is_idle || main_state_is_lookup
+    way_bank_ena(i)(j) := (!(request_buffer_uncache_en || cacop_op_mode0)) || main_state_is_idle || main_state_is_translate || main_state_is_lookup
   }
 
   for (i <- 0 until 2) {
@@ -444,7 +440,7 @@ case class DCache() extends Component {
 
     /*===============================tagv ena logic=================================*/
 
-    way_tagv_ena(i) := (!request_buffer_uncache_en) || main_state_is_idle || main_state_is_lookup
+    way_tagv_ena(i) := (!request_buffer_uncache_en) || main_state_is_idle || main_state_is_translate || main_state_is_lookup
 
     /*===============================tagv wea logic=================================*/
 
@@ -485,6 +481,7 @@ case class DCache() extends Component {
   random_val := lfsr.io.output.random_val
 
   main_state_is_idle    := main_state === main_idle
+  main_state_is_translate := main_state === main_translate
   main_state_is_lookup  := main_state === main_lookup
   main_state_is_miss    := main_state === main_miss
   main_state_is_replace := main_state === main_replace

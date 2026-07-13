@@ -221,8 +221,12 @@ case class MemStage() extends Component {
   val mem_slot1_older = exe_to_mem_reg.io.output.mem_slot1_older
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
-  val tmp_data_index   = Reg(Bits(8 bits))
-  val tmp_data_offset  = Reg(Bits(4 bits))
+  val mul_result_buff       = Reg(Bits(64 bits)) init 0
+  val mul_result_buff_valid = Reg(Bool()) init False
+  // The translated tag arrives one cycle after the request. Page offset bits
+  // come from the virtual address already held with the MEM instruction.
+  val tmp_data_tag       = Reg(Bits(20 bits))
+  val tmp_data_tag_valid = Reg(Bool()) init False
 
   // ---------------------------------------------------------- combinational
   val access_mem = mem_store_op || mem_load_op
@@ -281,10 +285,15 @@ case class MemStage() extends Component {
 
   val sc_cancel_req = (!sc_addr_eq || data_uncache_en) && mem_sc_w && access_mem
 
+  // Mul has one internal register stage. Its live output belongs to the
+  // instruction entering MEM, but can be overwritten while that instruction
+  // is held here by a cache access or WB backpressure.
+  val stable_mul_result = Mux(mul_result_buff_valid, mul_result_buff, io.input.mul_result)
+
   val mem_final_result =
     Mux(mem_load_op, mem_result, B(0, 32 bits)) |
-    Mux(mem_mul_div_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
-    Mux(mem_mul_div_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
+    Mux(mem_mul_div_op(0), stable_mul_result(31 downto 0), B(0, 32 bits)) |
+    Mux(mem_mul_div_op(1), stable_mul_result(63 downto 32), B(0, 32 bits)) |
     Mux(mem_mul_div_op(2), io.input.div_result, B(0, 32 bits)) |
     Mux(mem_mul_div_op(3), io.input.mod_result, B(0, 32 bits)) |
     Mux((mem_mul_div_op.asUInt === 0) && !mem_load_op,
@@ -316,7 +325,7 @@ case class MemStage() extends Component {
 
   val mem_wr_tlbehi = mem_csr_we && (mem_csr_idx === B"14'h11") && mem_valid
 
-  val mem_ld_paddr = io.input.data_tag_diff ## tmp_data_index ## tmp_data_offset   // 32 bits
+  val mem_ld_paddr = tmp_data_tag ## mem_error_va(11 downto 0)
 
   // --------------------------------------------------------------- mem_to_wb fields
   io.output.wb_csr_data        := mem_csr_data
@@ -370,8 +379,8 @@ case class MemStage() extends Component {
                              mem_final_result    // 31:0
 
   val mem_slot1_final_result =
-    Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
-    Mux(mem_slot1_mul_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
+    Mux(mem_slot1_mul_op(0), stable_mul_result(31 downto 0), B(0, 32 bits)) |
+    Mux(mem_slot1_mul_op(1), stable_mul_result(63 downto 32), B(0, 32 bits)) |
     Mux(mem_slot1_mul_op(2), io.input.div_result, B(0, 32 bits)) |
     Mux(mem_slot1_mul_op(3), io.input.mod_result, B(0, 32 bits)) |
     Mux(!mem_slot1_mul_op.orR, mem_slot1_result, B(0, 32 bits))
@@ -451,8 +460,20 @@ case class MemStage() extends Component {
     data_buff_enable := True
   }
 
-  tmp_data_index  := io.input.data_index_diff
-  tmp_data_offset := io.input.data_offset_diff
+  when(io.input.exe_to_mem_valid && mem_allowin) {
+    mul_result_buff_valid := False
+  } .elsewhen(mem_valid && (mem_mul_div_op(1 downto 0).orR || mem_slot1_mul_op(1 downto 0).orR) &&
+             !mul_result_buff_valid) {
+    mul_result_buff       := io.input.mul_result
+    mul_result_buff_valid := True
+  }
+
+  when(io.input.exe_to_mem_valid && mem_allowin) {
+    tmp_data_tag_valid := False
+  } .elsewhen(mem_valid && access_mem && !tmp_data_tag_valid) {
+    tmp_data_tag       := io.input.data_tag_diff
+    tmp_data_tag_valid := True
+  }
 
   // ------------------------------------------------------------ io outputs
   io.output.mem_allowin          := mem_allowin
