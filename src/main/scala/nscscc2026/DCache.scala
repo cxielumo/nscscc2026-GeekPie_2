@@ -113,7 +113,6 @@ case class DCache() extends Component {
   val main_lookup2lookup = Bool()
 
   val main_state_is_idle    = Bool()
-  val main_state_is_translate = Bool()
   val main_state_is_lookup  = Bool()
   val main_state_is_miss    = Bool()
   val main_state_is_replace = Bool()
@@ -141,16 +140,15 @@ case class DCache() extends Component {
   val req_or_inst_valid = Bool()
 
   // localparam state encodings
-  val main_idle      = B"6'b000001"
-  val main_translate = B"6'b000010"
-  val main_lookup    = B"6'b000100"
-  val main_miss      = B"6'b001000"
-  val main_replace   = B"6'b010000"
-  val main_refill    = B"6'b100000"
+  val main_idle    = B"5'b00001"
+  val main_lookup  = B"5'b00010"
+  val main_miss    = B"5'b00100"
+  val main_replace = B"5'b01000"
+  val main_refill  = B"5'b10000"
   val write_buffer_idle  = B"1'b0"
   val write_buffer_write = B"1'b1"
 
-  val main_state         = Reg(Bits(6 bits)) init (main_idle)
+  val main_state         = Reg(Bits(5 bits)) init (main_idle)
   val write_buffer_state = Reg(Bits(1 bit)) init (write_buffer_idle)
 
   val rd_req_buffer = Reg(Bool()) init (False)
@@ -166,7 +164,7 @@ case class DCache() extends Component {
   switch(main_state) {
     is(main_idle) {
       when(req_or_inst_valid && main_idle2lookup) {
-        main_state := main_translate
+        main_state := main_lookup
 
         request_buffer_op     := io.input.op
         request_buffer_preld  := io.input.preld_en
@@ -180,28 +178,34 @@ case class DCache() extends Component {
         request_buffer_dcacop        := io.input.dcacop_op_en
       }
     }
-    is(main_translate) {
-      when(cancel_req) {
-        main_state := main_idle
-      }.otherwise {
-        main_state := main_lookup
-        request_buffer_tag        := io.input.tag
-        request_buffer_uncache_en := request_uncache_en
-      }
-    }
     is(main_lookup) {
-      when(cancel_req) {
+      when(req_or_inst_valid && main_lookup2lookup) {
+        main_state := main_lookup
+
+        request_buffer_op     := io.input.op
+        request_buffer_preld  := io.input.preld_en
+        request_buffer_size   := io.input.size
+        request_buffer_index  := io.input.index
+        request_buffer_offset := io.input.offset
+        request_buffer_wstrb  := io.input.wstrb
+        request_buffer_wdata  := io.input.wdata
+
+        request_buffer_cacop_op_mode := io.input.cacop_op_mode
+        request_buffer_dcacop        := io.input.dcacop_op_en
+      } elsewhen (cancel_req) {
         main_state := main_idle
       } elsewhen (!cache_hit) {
         // uncache wr --> wr_req 1
         // uncache rd, cacop(code==0) --> wr_req 0
         // cacop(code==1, 2), cache st, cache ld --> wr_req (dirty && valid)
-        when(uncache_wr || ((replace_d && replace_v) && (!request_buffer_uncache_en || cacop_op_mode2_hit_wr) && !cacop_op_mode0)) {
+        when(uncache_wr || ((replace_d && replace_v) && (!request_uncache_en || cacop_op_mode2_hit_wr) && !cacop_op_mode0)) {
           main_state := main_miss
         } otherwise {
           main_state := main_replace
         }
 
+        request_buffer_tag           := io.input.tag
+        request_buffer_uncache_en    := request_uncache_en
         uncache_wr_buffer            := uncache_wr
         miss_buffer_replace_way      := replace_way
         cacop_op_mode2_hit_wr_buffer := cacop_op_mode2_hit_wr
@@ -278,17 +282,17 @@ case class DCache() extends Component {
 
   // tag compare
   for (i <- 0 until 2) {
-    way_hit(i) := way_tagv_douta(i)(0) && (request_buffer_tag === way_tagv_douta(i)(20 downto 1))
+    way_hit(i) := way_tagv_douta(i)(0) && (io.input.tag === way_tagv_douta(i)(20 downto 1)) // this signal will not maintain
   }
 
-  cache_hit := way_hit.orR && !(request_buffer_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
+  cache_hit := way_hit.orR && !(io.input.uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
   // when cache inst op mode2 no hit, main state machine will still go a round. implement easy.
 
   main_lookup2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
-    !(request_buffer_op && !io.input.op && ((request_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
-    cache_hit
+      !(request_buffer_op && !io.input.op && ((request_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
+      cache_hit
 
-  addr_ok    := main_state_is_idle && main_idle2lookup
+  addr_ok    := (main_state_is_idle && main_idle2lookup) || (main_state_is_lookup && main_lookup2lookup) // request can be get
   io.output.addr_ok := addr_ok
 
   // data select
@@ -299,11 +303,11 @@ case class DCache() extends Component {
   }
 
   load_res := Mux(way_hit(0), way_load_word(0), B(0, 32 bits)) |
-    Mux(way_hit(1), way_load_word(1), B(0, 32 bits))
+      Mux(way_hit(1), way_load_word(1), B(0, 32 bits))
 
   request_uncache_en := io.input.uncache_en && !request_buffer_dcacop
 
-  uncache_wr := request_buffer_uncache_en && request_buffer_op && !cacop_op_mode1 && !cacop_op_mode2_hit_wr
+  uncache_wr := request_uncache_en && request_buffer_op && !cacop_op_mode1 && !cacop_op_mode2_hit_wr
   // data_ok logic
 
   chosen_way := Tools.decode(B"1'b0" ## random_val(0))
@@ -316,11 +320,11 @@ case class DCache() extends Component {
   cacop_chose_way := Tools.decode(B"1'b0" ## request_buffer_offset(0))
 
   replace_way := Mux(cacop_op_mode0 || cacop_op_mode1, cacop_chose_way(1 downto 0), B(0, 2 bits)) |
-    Mux(cacop_op_mode2, way_hit, B(0, 2 bits)) |
-    Mux(!request_buffer_dcacop, rand_repl_way, B(0, 2 bits))
+      Mux(cacop_op_mode2, way_hit, B(0, 2 bits)) |
+      Mux(!request_buffer_dcacop, rand_repl_way, B(0, 2 bits))
 
   way_d := way_d_reg(request_buffer_index.asUInt) |
-    Mux((write_buffer_index === request_buffer_index) && write_state_is_full, write_buffer_way, B(0, 2 bits))
+      Mux((write_buffer_index === request_buffer_index) && write_state_is_full, write_buffer_way, B(0, 2 bits))
 
   replace_d := (replace_way & way_d).orR
   replace_v := (replace_way & (way_tagv_douta(1)(0) ## way_tagv_douta(0)(0))).orR
@@ -328,10 +332,10 @@ case class DCache() extends Component {
   /*====================================main state miss=======================================*/
 
   replace_tag := Mux(miss_buffer_replace_way(0), way_tagv_douta(0)(20 downto 1), B(0, 20 bits)) |
-    Mux(miss_buffer_replace_way(1), way_tagv_douta(1)(20 downto 1), B(0, 20 bits))
+      Mux(miss_buffer_replace_way(1), way_tagv_douta(1)(20 downto 1), B(0, 20 bits))
 
   replace_data := Mux(miss_buffer_replace_way(0), way_data(0), B(0, 128 bits)) |
-    Mux(miss_buffer_replace_way(1), way_data(1), B(0, 128 bits))
+      Mux(miss_buffer_replace_way(1), way_data(1), B(0, 128 bits))
 
   io.output.wr_type := Mux(uncache_wr_buffer, uncache_wr_type, B"3'b100") // replace cache line
   io.output.wr_addr := Mux(uncache_wr_buffer,
@@ -359,14 +363,14 @@ case class DCache() extends Component {
   // write process will not block pipeline
   // preld ins will not block pipeline      ps:preld is not real mem inst, this operation is controled in pipeline
   io.output.data_ok := ((main_state_is_lookup && (cache_hit || request_buffer_op || cancel_req)) ||
-    (main_state_is_refill && (!request_buffer_op && (io.input.ret_valid && ((miss_buffer_ret_num === request_buffer_offset(3 downto 2)) || request_buffer_uncache_en))))) &&
-    !(request_buffer_preld || request_buffer_dcacop) // when rd_req is not set, set data_ok directly.
+      (main_state_is_refill && (!request_buffer_op && (io.input.ret_valid && ((miss_buffer_ret_num === request_buffer_offset(3 downto 2)) || request_buffer_uncache_en))))) &&
+      !(request_buffer_preld || request_buffer_dcacop) // when rd_req is not set, set data_ok directly.
   // rdata connect with ret_data directly. maintain one clock only
 
   write_in := Mux(request_buffer_wstrb(3), request_buffer_wdata(31 downto 24), io.input.ret_data(31 downto 24)) ##
-    Mux(request_buffer_wstrb(2), request_buffer_wdata(23 downto 16), io.input.ret_data(23 downto 16)) ##
-    Mux(request_buffer_wstrb(1), request_buffer_wdata(15 downto 8), io.input.ret_data(15 downto 8)) ##
-    Mux(request_buffer_wstrb(0), request_buffer_wdata(7 downto 0), io.input.ret_data(7 downto 0))
+      Mux(request_buffer_wstrb(2), request_buffer_wdata(23 downto 16), io.input.ret_data(23 downto 16)) ##
+      Mux(request_buffer_wstrb(1), request_buffer_wdata(15 downto 8), io.input.ret_data(15 downto 8)) ##
+      Mux(request_buffer_wstrb(0), request_buffer_wdata(7 downto 0), io.input.ret_data(7 downto 0))
 
   refill_data := Mux(request_buffer_op && (request_buffer_offset(3 downto 2) === miss_buffer_ret_num), write_in, io.input.ret_data)
 
@@ -406,7 +410,7 @@ case class DCache() extends Component {
 
   // output
   io.output.rdata := Mux(main_state_is_lookup, load_res, B(0, 32 bits)) |
-    Mux(main_state_is_refill, io.input.ret_data, B(0, 32 bits))
+      Mux(main_state_is_refill, io.input.ret_data, B(0, 32 bits))
 
   for (i <- 0 until 2; j <- 0 until 4) {
     /*===============================bank addra logic==============================*/
@@ -415,37 +419,37 @@ case class DCache() extends Component {
 
     way_bank_addra(i)(j) := Mux(wr_match_way_bank(i)(j), write_buffer_index,
       Mux(addr_ok, io.input.index, B(0, 8 bits)) | /*lookup*/
-        Mux(!addr_ok, request_buffer_index, B(0, 8 bits)))
+          Mux(!addr_ok, request_buffer_index, B(0, 8 bits)))
 
     /*===============================bank we logic=================================*/
 
     way_bank_wea(i)(j) := Mux(wr_match_way_bank(i)(j), write_buffer_wstrb, B(0, 4 bits)) |
-      Mux(main_state_is_refill && (way_wr_en(i) && (miss_buffer_ret_num === B(j, 2 bits))), B"4'hf", B(0, 4 bits))
+        Mux(main_state_is_refill && (way_wr_en(i) && (miss_buffer_ret_num === B(j, 2 bits))), B"4'hf", B(0, 4 bits))
 
     /*===============================bank dina logic=================================*/
 
     way_bank_dina(i)(j) := Mux(write_state_is_full, write_buffer_wdata, B(0, 32 bits)) |
-      Mux(main_state_is_refill, refill_data, B(0, 32 bits))
+        Mux(main_state_is_refill, refill_data, B(0, 32 bits))
 
     /*===============================bank ena logic=================================*/
 
-    way_bank_ena(i)(j) := (!(request_buffer_uncache_en || cacop_op_mode0)) || main_state_is_idle || main_state_is_translate || main_state_is_lookup
+    way_bank_ena(i)(j) := (!(request_buffer_uncache_en || cacop_op_mode0)) || main_state_is_idle || main_state_is_lookup
   }
 
   for (i <- 0 until 2) {
     /*===============================tagv addra logic=================================*/
 
     way_tagv_addra(i) := Mux(addr_ok, io.input.index, B(0, 8 bits)) |
-      Mux(!addr_ok, request_buffer_index, B(0, 8 bits))
+        Mux(!addr_ok, request_buffer_index, B(0, 8 bits))
 
     /*===============================tagv ena logic=================================*/
 
-    way_tagv_ena(i) := (!request_buffer_uncache_en) || main_state_is_idle || main_state_is_translate || main_state_is_lookup
+    way_tagv_ena(i) := (!request_buffer_uncache_en) || main_state_is_idle || main_state_is_lookup
 
     /*===============================tagv wea logic=================================*/
 
     way_tagv_wea(i) := miss_buffer_replace_way(i) && main_state_is_refill &&
-      ((io.input.ret_valid && io.input.ret_last) || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2_hit_wr_buffer) // write at least 4B
+        ((io.input.ret_valid && io.input.ret_last) || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2_hit_wr_buffer) // write at least 4B
 
     /*===============================tagv dina logic=================================*/
 
@@ -481,7 +485,6 @@ case class DCache() extends Component {
   random_val := lfsr.io.output.random_val
 
   main_state_is_idle    := main_state === main_idle
-  main_state_is_translate := main_state === main_translate
   main_state_is_lookup  := main_state === main_lookup
   main_state_is_miss    := main_state === main_miss
   main_state_is_replace := main_state === main_replace
@@ -490,4 +493,3 @@ case class DCache() extends Component {
   write_state_is_idle := write_buffer_state === write_buffer_idle
   write_state_is_full := write_buffer_state === write_buffer_write
 }
-

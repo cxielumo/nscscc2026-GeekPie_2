@@ -221,12 +221,8 @@ case class MemStage() extends Component {
   val mem_slot1_older = exe_to_mem_reg.io.output.mem_slot1_older
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
-  val mul_result_buff       = Reg(Bits(64 bits)) init 0
-  val mul_result_buff_valid = Reg(Bool()) init False
-  // The translated tag arrives one cycle after the request. Page offset bits
-  // come from the virtual address already held with the MEM instruction.
-  val tmp_data_tag       = Reg(Bits(20 bits))
-  val tmp_data_tag_valid = Reg(Bool()) init False
+  val tmp_data_index   = Reg(Bits(8 bits))
+  val tmp_data_offset  = Reg(Bits(4 bits))
 
   // ---------------------------------------------------------- combinational
   val access_mem = mem_store_op || mem_load_op
@@ -238,12 +234,12 @@ case class MemStage() extends Component {
   val low2u             = sram_addr_low2bit.asUInt
 
   val mem_byteLoaded = Mux(low2u === 0, mem_rdata(7 downto 0), B(0, 8 bits)) |
-                       Mux(low2u === 1, mem_rdata(15 downto 8), B(0, 8 bits)) |
-                       Mux(low2u === 2, mem_rdata(23 downto 16), B(0, 8 bits)) |
-                       Mux(low2u === 3, mem_rdata(31 downto 24), B(0, 8 bits))
+      Mux(low2u === 1, mem_rdata(15 downto 8), B(0, 8 bits)) |
+      Mux(low2u === 2, mem_rdata(23 downto 16), B(0, 8 bits)) |
+      Mux(low2u === 3, mem_rdata(31 downto 24), B(0, 8 bits))
 
   val mem_halfLoaded = Mux(low2u === 0, mem_rdata(15 downto 0), B(0, 16 bits)) |
-                       Mux(low2u === 2, mem_rdata(31 downto 16), B(0, 16 bits))
+      Mux(low2u === 2, mem_rdata(31 downto 16), B(0, 16 bits))
 
   val byteSext = Mux(mem_byteLoaded(7),  B"24'hffffff", B(0, 24 bits)) ## mem_byteLoaded
   val byteZext = B(0, 24 bits) ## mem_byteLoaded
@@ -252,10 +248,10 @@ case class MemStage() extends Component {
 
   val mem_result =
     Mux(mem_mem_size(0) &&  mem_mem_sign_exted, byteSext, B(0, 32 bits)) |
-    Mux(mem_mem_size(0) && !mem_mem_sign_exted, byteZext, B(0, 32 bits)) |
-    Mux(mem_mem_size(1) &&  mem_mem_sign_exted, halfSext, B(0, 32 bits)) |
-    Mux(mem_mem_size(1) && !mem_mem_sign_exted, halfZext, B(0, 32 bits)) |
-    Mux(mem_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
+        Mux(mem_mem_size(0) && !mem_mem_sign_exted, byteZext, B(0, 32 bits)) |
+        Mux(mem_mem_size(1) &&  mem_mem_sign_exted, halfSext, B(0, 32 bits)) |
+        Mux(mem_mem_size(1) && !mem_mem_sign_exted, halfZext, B(0, 32 bits)) |
+        Mux(mem_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
 
   // sc_cancel_req is used by mem_final_result; declare paddr / sc first
   val paddr      = io.input.data_tlb_ppn ## mem_error_va(11 downto 0)      // 32 bits
@@ -267,9 +263,9 @@ case class MemStage() extends Component {
 
   // dmw enables
   val dmw0_en = ((io.input.csr_dmw0(PLV0) && io.input.csr_plv === B(0, 2 bits)) || (io.input.csr_dmw0(PLV3) && io.input.csr_plv === B(3, 2 bits))) &&
-                (mem_error_va(31 downto 29) === io.input.csr_dmw0(31 downto 29)) && pg_mode
+      (mem_error_va(31 downto 29) === io.input.csr_dmw0(31 downto 29)) && pg_mode
   val dmw1_en = ((io.input.csr_dmw1(PLV0) && io.input.csr_plv === B(0, 2 bits)) || (io.input.csr_dmw1(PLV3) && io.input.csr_plv === B(3, 2 bits))) &&
-                (mem_error_va(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pg_mode
+      (mem_error_va(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pg_mode
 
   val cacop_op         = mem_dest
   val cacop_op_mode    = cacop_op(4 downto 3)
@@ -278,26 +274,21 @@ case class MemStage() extends Component {
   val data_addr_trans_en = pg_mode && !dmw0_en && !dmw1_en && !cacop_op_mode_di
 
   val data_uncache_en = (da_mode && (io.input.csr_datm === B(0, 2 bits))) ||
-                        (dmw0_en && (io.input.csr_dmw0(5 downto 4) === B(0, 2 bits))) ||
-                        (dmw1_en && (io.input.csr_dmw1(5 downto 4) === B(0, 2 bits))) ||
-                        (data_addr_trans_en && (io.input.data_tlb_mat === B(0, 2 bits))) ||
-                        io.input.disable_cache
+      (dmw0_en && (io.input.csr_dmw0(5 downto 4) === B(0, 2 bits))) ||
+      (dmw1_en && (io.input.csr_dmw1(5 downto 4) === B(0, 2 bits))) ||
+      (data_addr_trans_en && (io.input.data_tlb_mat === B(0, 2 bits))) ||
+      io.input.disable_cache
 
   val sc_cancel_req = (!sc_addr_eq || data_uncache_en) && mem_sc_w && access_mem
 
-  // Mul has one internal register stage. Its live output belongs to the
-  // instruction entering MEM, but can be overwritten while that instruction
-  // is held here by a cache access or WB backpressure.
-  val stable_mul_result = Mux(mul_result_buff_valid, mul_result_buff, io.input.mul_result)
-
   val mem_final_result =
     Mux(mem_load_op, mem_result, B(0, 32 bits)) |
-    Mux(mem_mul_div_op(0), stable_mul_result(31 downto 0), B(0, 32 bits)) |
-    Mux(mem_mul_div_op(1), stable_mul_result(63 downto 32), B(0, 32 bits)) |
-    Mux(mem_mul_div_op(2), io.input.div_result, B(0, 32 bits)) |
-    Mux(mem_mul_div_op(3), io.input.mod_result, B(0, 32 bits)) |
-    Mux((mem_mul_div_op.asUInt === 0) && !mem_load_op,
-        mem_exe_result & Mux(!sc_cancel_req, B((31 downto 0) -> True), B(0, 32 bits)), B(0, 32 bits))
+        Mux(mem_mul_div_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
+        Mux(mem_mul_div_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
+        Mux(mem_mul_div_op(2), io.input.div_result, B(0, 32 bits)) |
+        Mux(mem_mul_div_op(3), io.input.mod_result, B(0, 32 bits)) |
+        Mux((mem_mul_div_op.asUInt === 0) && !mem_load_op,
+          mem_exe_result & Mux(!sc_cancel_req, B((31 downto 0) -> True), B(0, 32 bits)), B(0, 32 bits))
 
   // forward path
   val dest_zero      = mem_dest === B"5'b00000"
@@ -325,7 +316,7 @@ case class MemStage() extends Component {
 
   val mem_wr_tlbehi = mem_csr_we && (mem_csr_idx === B"14'h11") && mem_valid
 
-  val mem_ld_paddr = tmp_data_tag ## mem_error_va(11 downto 0)
+  val mem_ld_paddr = io.input.data_tag_diff ## tmp_data_index ## tmp_data_offset   // 32 bits
 
   // --------------------------------------------------------------- mem_to_wb fields
   io.output.wb_csr_data        := mem_csr_data
@@ -374,16 +365,16 @@ case class MemStage() extends Component {
 
   // ---------------------------------------------------- mem_to_id_forward_bus
   io.output.mem_to_id_forward_bus := dep_need_stall ##  // 38:38
-                             forward_enable ##  // 37:37
-                             mem_dest        ##  // 36:32
-                             mem_final_result    // 31:0
+      forward_enable ##  // 37:37
+      mem_dest        ##  // 36:32
+      mem_final_result    // 31:0
 
   val mem_slot1_final_result =
-    Mux(mem_slot1_mul_op(0), stable_mul_result(31 downto 0), B(0, 32 bits)) |
-    Mux(mem_slot1_mul_op(1), stable_mul_result(63 downto 32), B(0, 32 bits)) |
-    Mux(mem_slot1_mul_op(2), io.input.div_result, B(0, 32 bits)) |
-    Mux(mem_slot1_mul_op(3), io.input.mod_result, B(0, 32 bits)) |
-    Mux(!mem_slot1_mul_op.orR, mem_slot1_result, B(0, 32 bits))
+    Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(2), io.input.div_result, B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(3), io.input.mod_result, B(0, 32 bits)) |
+        Mux(!mem_slot1_mul_op.orR, mem_slot1_result, B(0, 32 bits))
 
   val mem_slot1_dest_zero = mem_slot1_dest === B"5'b00000"
   val mem_slot1_forward_enable = mem_slot1_gr_we && !mem_slot1_dest_zero && mem_slot1_valid && mem_valid
@@ -460,20 +451,8 @@ case class MemStage() extends Component {
     data_buff_enable := True
   }
 
-  when(io.input.exe_to_mem_valid && mem_allowin) {
-    mul_result_buff_valid := False
-  } .elsewhen(mem_valid && (mem_mul_div_op(1 downto 0).orR || mem_slot1_mul_op(1 downto 0).orR) &&
-             !mul_result_buff_valid) {
-    mul_result_buff       := io.input.mul_result
-    mul_result_buff_valid := True
-  }
-
-  when(io.input.exe_to_mem_valid && mem_allowin) {
-    tmp_data_tag_valid := False
-  } .elsewhen(mem_valid && access_mem && !tmp_data_tag_valid) {
-    tmp_data_tag       := io.input.data_tag_diff
-    tmp_data_tag_valid := True
-  }
+  tmp_data_index  := io.input.data_index_diff
+  tmp_data_offset := io.input.data_offset_diff
 
   // ------------------------------------------------------------ io outputs
   io.output.mem_allowin          := mem_allowin
@@ -490,5 +469,4 @@ case class MemStage() extends Component {
   io.output.dmw1_en             := dmw1_en
   io.output.cacop_op_mode_di    := cacop_op_mode_di
 }
-
 

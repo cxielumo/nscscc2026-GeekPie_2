@@ -128,13 +128,13 @@ case class TlbEntry(tlbnum: Int = 32) extends Component {
     val ps12_0 = tlb_ps(i) === B(12, 6 bits)
     s0_odd_page_buffer(i) := Mux(ps12_0, s0_odd_page_r, s0_vppn_r(8))
     val vmatch0 = Mux(ps12_0, s0_vppn_r === tlb_vppn(i),
-                              s0_vppn_r(18 downto 9) === tlb_vppn(i)(18 downto 9))
+      s0_vppn_r(18 downto 9) === tlb_vppn(i)(18 downto 9))
     match0(i) := tlb_e(i) && vmatch0 && ((s0_asid_r === tlb_asid(i)) || tlb_g(i))
 
     val ps12_1 = tlb_ps(i) === B(12, 6 bits)
     s1_odd_page_buffer(i) := Mux(ps12_1, s1_odd_page_r, s1_vppn_r(8))
     val vmatch1 = Mux(ps12_1, s1_vppn_r === tlb_vppn(i),
-                              s1_vppn_r(18 downto 9) === tlb_vppn(i)(18 downto 9))
+      s1_vppn_r(18 downto 9) === tlb_vppn(i)(18 downto 9))
     match1(i) := tlb_e(i) && vmatch1 && ((s1_asid_r === tlb_asid(i)) || tlb_g(i))
   }
 
@@ -222,16 +222,16 @@ case class TlbEntry(tlbnum: Int = 32) extends Component {
         }
         is(5) {
           val vpnHit = Mux(tlb_ps(i) === B(12, 6 bits),
-                           tlb_vppn(i) === io.input.inv_vpn,
-                           tlb_vppn(i)(18 downto 9) === io.input.inv_vpn(18 downto 9))
+            tlb_vppn(i) === io.input.inv_vpn,
+            tlb_vppn(i)(18 downto 9) === io.input.inv_vpn(18 downto 9))
           when(!tlb_g(i) && (tlb_asid(i) === io.input.inv_asid) && vpnHit) {
             tlb_e(i) := False
           }
         }
         is(6) {
           val vpnHit = Mux(tlb_ps(i) === B(12, 6 bits),
-                           tlb_vppn(i) === io.input.inv_vpn,
-                           tlb_vppn(i)(18 downto 9) === io.input.inv_vpn(18 downto 9))
+            tlb_vppn(i) === io.input.inv_vpn,
+            tlb_vppn(i)(18 downto 9) === io.input.inv_vpn(18 downto 9))
           when((tlb_g(i) || (tlb_asid(i) === io.input.inv_asid)) && vpnHit) {
             tlb_e(i) := False
           }
@@ -240,4 +240,3 @@ case class TlbEntry(tlbnum: Int = 32) extends Component {
     }
   }
 }
-
