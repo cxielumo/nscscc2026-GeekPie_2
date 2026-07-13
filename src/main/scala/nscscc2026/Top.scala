@@ -168,6 +168,9 @@ case class Top() extends Component {
       id_stage.io.input.mem_to_id_forward_bus := mem_stage.io.output.mem_to_id_forward_bus
       id_stage.io.input.exe_slot1_to_id_forward_bus := exe_stage.io.output.exe_slot1_to_id_forward_bus
       id_stage.io.input.mem_slot1_to_id_forward_bus := mem_stage.io.output.mem_slot1_to_id_forward_bus
+      id_stage.io.input.exe_slot2_to_id_forward_bus := exe_stage.io.output.exe_slot2_to_id_forward_bus
+      id_stage.io.input.exe_slot2_to_rf_bus         := exe_stage.io.output.exe_slot2_to_rf_bus
+      id_stage.io.input.exe_slot2_busy              := exe_stage.io.output.exe_slot2_busy
       id_stage.io.input.excp_flush           := wb_stage.io.output.excp_flush
       id_stage.io.input.ertn_flush           := wb_stage.io.output.ertn_flush
       id_stage.io.input.refetch_flush        := wb_stage.io.output.refetch_flush

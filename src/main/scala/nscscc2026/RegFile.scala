@@ -22,6 +22,9 @@ case class RegFile() extends Component {
       val we2 = in Bool ()
       val waddr2 = in Bits (5 bits)
       val wdata2 = in Bits (32 bits)
+      val we3 = in Bool ()
+      val waddr3 = in Bits (5 bits)
+      val wdata3 = in Bits (32 bits)
     }
 
     val output = new Bundle {
@@ -42,12 +45,16 @@ case class RegFile() extends Component {
   when(io.input.we2) {
     rf(io.input.waddr2.asUInt) := io.input.wdata2
   }
+  when(io.input.we3) {
+    rf(io.input.waddr3.asUInt) := io.input.wdata3
+  }
 
   def readPort(addr: Bits): Bits = {
     Mux(addr === 0, B(0, 32 bits),
+      Mux((addr === io.input.waddr3) && io.input.we3, io.input.wdata3,
       Mux((addr === io.input.waddr2) && io.input.we2, io.input.wdata2,
       Mux((addr === io.input.waddr) && io.input.we, io.input.wdata,
-          rf(addr.asUInt))))
+          rf(addr.asUInt)))))
   }
 
   // READ OUT 1
