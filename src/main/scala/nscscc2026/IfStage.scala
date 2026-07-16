@@ -172,6 +172,16 @@ case class IfStage() extends Component {
       (op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))
   }
 
+  def isDiv(inst: Bits): Bool = {
+    val op_31_26_d = Tools.decode(inst(31 downto 26))
+    val op_25_22_d = Tools.decode(inst(25 downto 22))
+    val op_21_20_d = Tools.decode(inst(21 downto 20))
+    val op_19_15_d = Tools.decode(inst(19 downto 15))
+
+    op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x2) &
+      (op_19_15_d(0x00) | op_19_15_d(0x01) | op_19_15_d(0x02) | op_19_15_d(0x03))
+  }
+
   def isBru(inst: Bits): Bool = {
     val op_31_26_d = Tools.decode(inst(31 downto 26))
     op_31_26_d(0x13) | op_31_26_d(0x14) | op_31_26_d(0x15) |
@@ -213,6 +223,8 @@ case class IfStage() extends Component {
        op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
        op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
        op_19_15_d(0x10) | op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))) |
+    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x2) &
+      (op_19_15_d(0x00) | op_19_15_d(0x01) | op_19_15_d(0x02) | op_19_15_d(0x03))) |
     (op_31_26_d(0x00) & (op_25_22_d(0x8) | op_25_22_d(0x9) | op_25_22_d(0xa) |
       op_25_22_d(0xd) | op_25_22_d(0xe) | op_25_22_d(0xf))) |
     (op_31_26_d(0x00) & op_25_22_d(0x1) & op_21_20_d(0x0) &
@@ -229,20 +241,23 @@ case class IfStage() extends Component {
     val op_21_20_d = Tools.decode(op_21_20)
     val op_19_15_d = Tools.decode(op_19_15)
 
-    op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
+    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
       (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
        op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
        op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
-       op_19_15_d(0x10) | op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))
+       op_19_15_d(0x10) | op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))) |
+    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x2) &
+      (op_19_15_d(0x00) | op_19_15_d(0x01) | op_19_15_d(0x02) | op_19_15_d(0x03)))
   }
 
   val pairDest0 = Mux(isBl(if_inst), B(1, 5 bits), if_inst(4 downto 0))
   val pairDest0Valid = writesSlot0Dest(if_inst) && (pairDest0 =/= B(0, 5 bits))
   val pairRj1   = if_inst_next(9 downto 5)
   val pairRk1   = if_inst_next(14 downto 10)
+  val bruDivPair = isBru(if_inst) && isDiv(if_inst_next)
   val if_static_pair_valid = if_inst_next_valid &&
                              isSlot0Pairable(if_inst) &&
-                             isSlot1Pairable(if_inst_next) &&
+                             (isSlot1Pairable(if_inst_next) || bruDivPair) &&
                              !(pairDest0Valid && needRj(if_inst_next) && (pairRj1 === pairDest0)) &&
                              !(pairDest0Valid && needRk(if_inst_next) && (pairRk1 === pairDest0)) &&
                              !(pairDest0Valid && (if_inst_next(4 downto 0) === pairDest0))
@@ -278,7 +293,9 @@ case class IfStage() extends Component {
   val btb_index_t  = Mux(btb_lock_en, btb_lock_buffer(38 downto 32), B(0, CpuDefs.BTB_INDEX_WD bits)) | io.input.btb_index
   val btb_taken_t  = btb_lock_en && btb_lock_buffer(39) || io.input.btb_taken
   val btb_en_t     = btb_lock_en || io.input.btb_en
-  val if_pair_seq_valid = if_static_pair_valid && !btb_en_t
+  // The second cache word is PC + 4, so it is speculative only for a not-taken BRU prediction.
+  val bruPredictedNotTaken = isBru(if_inst) && btb_en_t && !btb_taken_t
+  val if_pair_seq_valid = if_static_pair_valid && (!btb_en_t || bruPredictedNotTaken)
   val seq_pc = (if_pc.asUInt + Mux(if_pair_seq_valid, U(8, 32 bits), U(4, 32 bits))).asBits
 
   // exception / flush entries
