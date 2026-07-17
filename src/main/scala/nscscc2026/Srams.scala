@@ -7,7 +7,7 @@ case class DataBankSram() extends Component {
   noIoPrefix()
   val io = new Bundle {
     val input = new Bundle {
-      val addra = in Bits (8 bits)
+      val addra = in Bits (CacheConfig.IndexWidth bits)
       val dina = in Bits (32 bits)
       val ena = in Bool ()
       val wea = in Bits (4 bits)
@@ -17,7 +17,7 @@ case class DataBankSram() extends Component {
       val douta = out Bits (32 bits)
     }
   }
-  val mem = Mem(Bits(32 bits), 256)
+  val mem = Mem(Bits(32 bits), CacheConfig.Sets)
   mem.write(
     address = io.input.addra.asUInt,
     data    = io.input.dina,
@@ -32,17 +32,17 @@ case class TagvSram() extends Component {
   noIoPrefix()
   val io = new Bundle {
     val input = new Bundle {
-      val addra = in Bits (8 bits)
-      val dina = in Bits (21 bits)
+      val addra = in Bits (CacheConfig.IndexWidth bits)
+      val dina = in Bits (CacheConfig.TagvWidth bits)
       val ena = in Bool ()
       val wea = in Bool ()
     }
 
     val output = new Bundle {
-      val douta = out Bits (21 bits)
+      val douta = out Bits (CacheConfig.TagvWidth bits)
     }
   }
-  val mem = Mem(Bits(21 bits), 256)
+  val mem = Mem(Bits(CacheConfig.TagvWidth bits), CacheConfig.Sets)
   mem.write(
     address = io.input.addra.asUInt,
     data    = io.input.dina,

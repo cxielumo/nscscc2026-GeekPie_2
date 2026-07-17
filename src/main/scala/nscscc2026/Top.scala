@@ -358,7 +358,8 @@ case class Top() extends Component {
       mem_stage.io.input.data_tlb_d          := addr_trans.io.output.data_tlb_d
       mem_stage.io.input.data_tlb_mat        := addr_trans.io.output.data_tlb_mat
       mem_stage.io.input.data_tlb_plv        := addr_trans.io.output.data_tlb_plv
-      mem_stage.io.input.data_tlb_ppn        := addr_trans.io.output.data_tag
+      mem_stage.io.input.data_tlb_ppn        := addr_trans.io.output.data_tag(
+        CacheConfig.TagWidth - 1 downto CacheConfig.TagWidth - 20)
 
     }
 

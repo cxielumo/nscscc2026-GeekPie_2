@@ -11,16 +11,16 @@ case class ICache() extends Component {
     val input = new Bundle {
       val valid = in Bool ()
       val op = in Bool ()
-      val index = in Bits (8 bits)
-      val tag = in Bits (20 bits)
+      val index = in Bits (CacheConfig.IndexWidth bits)
+      val tag = in Bits (CacheConfig.TagWidth bits)
       val offset = in Bits (4 bits)
       val wstrb = in Bits (4 bits)
       val wdata = in Bits (32 bits)
       val uncache_en = in Bool ()
       val icacop_op_en = in Bool ()
       val cacop_op_mode = in Bits (2 bits)
-      val cacop_op_addr_index = in Bits (8 bits) // this signal from mem stage's va
-      val cacop_op_addr_tag = in Bits (20 bits)
+      val cacop_op_addr_index = in Bits (CacheConfig.IndexWidth bits) // this signal from mem stage's va
+      val cacop_op_addr_tag = in Bits (CacheConfig.TagWidth bits)
       val cacop_op_addr_offset = in Bits (4 bits)
       val tlb_excp_cancel_req = in Bool ()
       val rd_rdy = in Bool ()
@@ -50,8 +50,8 @@ case class ICache() extends Component {
   }
 
   val request_buffer_op            = Reg(Bool())        init False
-  val request_buffer_index         = Reg(Bits(8 bits))  init 0
-  val request_buffer_tag           = Reg(Bits(20 bits)) init 0
+  val request_buffer_index         = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
+  val request_buffer_tag           = Reg(Bits(CacheConfig.TagWidth bits))   init 0
   val request_buffer_offset        = Reg(Bits(4 bits))  init 0
   val request_buffer_wstrb         = Reg(Bits(4 bits))  init 0
   val request_buffer_wdata         = Reg(Bits(32 bits)) init 0
@@ -59,28 +59,32 @@ case class ICache() extends Component {
   val request_buffer_icacop        = Reg(Bool())        init False
   val request_buffer_cacop_op_mode = Reg(Bits(2 bits))  init 0
 
-  val miss_buffer_replace_way = Reg(Bits(2 bits)) init 0
+  val miss_buffer_replace_way = Reg(Bits(CacheConfig.Ways bits)) init 0
   val miss_buffer_ret_num     = Reg(Bits(2 bits)) // no reset in the Verilog
   val ret_num_add_one         = Bits(2 bits)
 
-  val way_bank_addra = Vec.fill(2)(Vec.fill(4)(Bits(8 bits)))
-  val way_bank_dina  = Vec.fill(2)(Vec.fill(4)(Bits(32 bits)))
-  val way_bank_douta = Vec.fill(2)(Vec.fill(4)(Bits(32 bits)))
-  val way_bank_ena   = Vec.fill(2)(Vec.fill(4)(Bool()))
-  val way_bank_wea   = Vec.fill(2)(Vec.fill(4)(Bits(4 bits)))
+  // SRRIP replacement state: one 2-bit re-reference prediction value per line.
+  val way_rrpv = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Sets)(Reg(UInt(2 bits)) init 0))
 
-  val way_tagv_addra = Vec.fill(2)(Bits(8 bits))
-  val way_tagv_dina  = Vec.fill(2)(Bits(21 bits))
-  val way_tagv_douta = Vec.fill(2)(Bits(21 bits))
-  val way_tagv_ena   = Vec.fill(2)(Bool())
-  val way_tagv_wea   = Vec.fill(2)(Bool())
+  val way_bank_addra = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bits(CacheConfig.IndexWidth bits)))
+  val way_bank_dina  = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bits(32 bits)))
+  val way_bank_douta = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bits(32 bits)))
+  val way_bank_ena   = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bool()))
+  val way_bank_wea   = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bits(4 bits)))
 
-  val way_hit   = Bits(2 bits)
+  val way_tagv_addra = Vec.fill(CacheConfig.Ways)(Bits(CacheConfig.IndexWidth bits))
+  val way_tagv_dina  = Vec.fill(CacheConfig.Ways)(Bits(CacheConfig.TagvWidth bits))
+  val way_tagv_douta = Vec.fill(CacheConfig.Ways)(Bits(CacheConfig.TagvWidth bits))
+  val way_tagv_ena   = Vec.fill(CacheConfig.Ways)(Bool())
+  val way_tagv_wea   = Vec.fill(CacheConfig.Ways)(Bool())
+
+  val way_hit   = Bits(CacheConfig.Ways bits)
+  val way_valid = Bits(CacheConfig.Ways bits)
   val cache_hit = Bool()
 
-  val way_load_word = Vec.fill(2)(Bits(32 bits))
-  val way_load_next_word = Vec.fill(2)(Bits(32 bits))
-  val way_data      = Vec.fill(2)(Bits(128 bits))
+  val way_load_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
+  val way_load_next_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
+  val way_data      = Vec.fill(CacheConfig.Ways)(Bits(128 bits))
   val load_res      = Bits(32 bits)
   val load_next_res = Bits(32 bits)
 
@@ -92,7 +96,7 @@ case class ICache() extends Component {
   val main_state_is_replace = Bool()
   val main_state_is_refill  = Bool()
 
-  val way_wr_en = Bits(2 bits)
+  val way_wr_en = Bits(CacheConfig.Ways bits)
 
   val refill_data = Bits(32 bits)
 
@@ -100,21 +104,25 @@ case class ICache() extends Component {
   val cacop_op_mode1 = Bool()
   val cacop_op_mode2 = Bool()
 
-  val random_val            = Bits(2 bits)
-  val chosen_way            = Bits(4 bits)
-  val replace_way           = Bits(2 bits)
-  val invalid_way           = Bits(2 bits)
+  val current_rrpv          = Vec(UInt(2 bits), CacheConfig.Ways)
+  val srrip_candidates      = Bits(CacheConfig.Ways bits)
+  val srrip_way             = Bits(CacheConfig.Ways bits)
+  val srrip_max_rrpv        = UInt(2 bits)
+  val srrip_age_delta       = UInt(2 bits)
+  val srrip_age_en          = Bool()
+  val replace_way           = Bits(CacheConfig.Ways bits)
+  val invalid_way           = Bits(CacheConfig.Ways bits)
   val has_invalid_way       = Bool()
-  val rand_repl_way         = Bits(2 bits)
-  val cacop_chose_way       = Bits(4 bits)
+  val normal_repl_way       = Bits(CacheConfig.Ways bits)
+  val cacop_chose_way       = Bits(CacheConfig.Ways bits)
   val cacop_op_mode2_hit_wr = Bool()
   val cacop_op_mode2_no_hit = Bool()
 
-  val lookup_way_hit_buffer = Reg(Bits(2 bits)) init 0
+  val lookup_way_hit_buffer = Reg(Bits(CacheConfig.Ways bits)) init 0
 
   val real_offset = Bits(4 bits)
-  val real_tag    = Bits(20 bits)
-  val real_index  = Bits(8 bits)
+  val real_tag    = Bits(CacheConfig.TagWidth bits)
+  val real_index  = Bits(CacheConfig.IndexWidth bits)
 
   val req_or_inst_valid = Bool()
 
@@ -209,8 +217,10 @@ case class ICache() extends Component {
   /*===================================main state lookup======================================*/
 
   // tag compare
-  for (i <- 0 until 2) {
-    way_hit(i) := way_tagv_douta(i)(0) && (real_tag === way_tagv_douta(i)(20 downto 1)) // this signal will not maintain
+  for (i <- 0 until CacheConfig.Ways) {
+    way_valid(i) := way_tagv_douta(i)(0)
+    way_hit(i) := way_tagv_douta(i)(0) &&
+        (real_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1)) // this signal will not maintain
   }
   cache_hit := way_hit.orR && !(io.input.uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
   // when cache inst op mode2 no hit, main state machine will still go a round. implement easy.
@@ -220,33 +230,60 @@ case class ICache() extends Component {
   io.output.addr_ok := ((main_state_is_idle && main_idle2lookup) || (main_state_is_lookup && main_lookup2lookup)) && !io.input.icacop_op_en // request can be get
 
   // data select
-  for (i <- 0 until 2) {
+  for (i <- 0 until CacheConfig.Ways) {
     way_data(i) := way_bank_douta(i)(3) ## way_bank_douta(i)(2) ## way_bank_douta(i)(1) ## way_bank_douta(i)(0)
 
     way_load_word(i) := way_data(i).subdivideIn(32 bits)(request_buffer_offset(3 downto 2).asUInt)
     way_load_next_word(i) := way_data(i).subdivideIn(32 bits)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))
   }
 
-  load_res := Mux(way_hit(0), way_load_word(0), B(0, 32 bits)) |
-      Mux(way_hit(1), way_load_word(1), B(0, 32 bits))
-  load_next_res := Mux(way_hit(0), way_load_next_word(0), B(0, 32 bits)) |
-      Mux(way_hit(1), way_load_next_word(1), B(0, 32 bits))
+  load_res := (0 until CacheConfig.Ways)
+    .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits)))
+    .reduce(_ | _)
+  load_next_res := (0 until CacheConfig.Ways)
+    .map(i => Mux(way_hit(i), way_load_next_word(i), B(0, 32 bits)))
+    .reduce(_ | _)
 
   /*====================================main state miss=======================================*/
 
-  chosen_way := Tools.decode(False ## random_val(0))
+  for (i <- 0 until CacheConfig.Ways) {
+    current_rrpv(i) := way_rrpv(i)(request_buffer_index.asUInt)
+    srrip_candidates(i) := current_rrpv(i) === srrip_max_rrpv
+  }
 
-  val sel_one_invalid_in = ~(way_tagv_douta(1)(0) ## way_tagv_douta(0)(0))
+  // Repeated SRRIP aging is equivalent to selecting the largest RRPV.
+  // Break ties toward way 0 to match first-one replacement behavior.
+  srrip_max_rrpv := (1 until CacheConfig.Ways).foldLeft(current_rrpv(0)) { (maxRrpv, i) =>
+    Mux(maxRrpv >= current_rrpv(i), maxRrpv, current_rrpv(i))
+  }
+  srrip_way       := Tools.firstOne(srrip_candidates)
+  srrip_age_delta := U(3, 2 bits) - srrip_max_rrpv
+
+  val sel_one_invalid_in = ~way_valid
   invalid_way     := Tools.firstOne(sel_one_invalid_in)
   has_invalid_way := Tools.firstOneNozero(sel_one_invalid_in)
 
-  rand_repl_way := Mux(has_invalid_way, invalid_way, chosen_way(1 downto 0)) // chose invalid way first.
+  normal_repl_way := Mux(has_invalid_way, invalid_way, srrip_way) // Choose an invalid way first.
 
-  cacop_chose_way := Tools.decode(False ## request_buffer_offset(0))
+  cacop_chose_way := Tools.decode(request_buffer_offset(CacheConfig.WayIndexWidth - 1 downto 0))
 
-  replace_way := Mux(cacop_op_mode0 || cacop_op_mode1, cacop_chose_way(1 downto 0), B(0, 2 bits)) |
-      Mux(cacop_op_mode2, way_hit, B(0, 2 bits)) |
-      Mux(!request_buffer_icacop, rand_repl_way, B(0, 2 bits))
+  replace_way := Mux(cacop_op_mode0 || cacop_op_mode1, cacop_chose_way, B(0, CacheConfig.Ways bits)) |
+      Mux(cacop_op_mode2, way_hit, B(0, CacheConfig.Ways bits)) |
+      Mux(!request_buffer_icacop, normal_repl_way, B(0, CacheConfig.Ways bits))
+
+  srrip_age_en := main_state_is_lookup && !cache_hit && !has_invalid_way &&
+      !request_buffer_icacop && !io.input.uncache_en && !io.input.tlb_excp_cancel_req
+
+  for (i <- 0 until CacheConfig.Ways) {
+    when(main_state_is_lookup && cache_hit && way_hit(i) && !io.input.tlb_excp_cancel_req) {
+      way_rrpv(i)(request_buffer_index.asUInt) := U(0, 2 bits)
+    } elsewhen (srrip_age_en) {
+      way_rrpv(i)(request_buffer_index.asUInt) := current_rrpv(i) + srrip_age_delta
+    } elsewhen (main_state_is_refill && io.input.ret_valid && io.input.ret_last &&
+        !(request_buffer_uncache_en || request_buffer_icacop) && miss_buffer_replace_way(i)) {
+      way_rrpv(i)(request_buffer_index.asUInt) := U(2, 2 bits)
+    }
+  }
 
   /*==================================main state replace======================================*/
 
@@ -267,7 +304,8 @@ case class ICache() extends Component {
 
   refill_data := io.input.ret_data
 
-  way_wr_en := miss_buffer_replace_way & Mux(io.input.ret_valid, B"2'b11", B"2'b00") // when rd_req is not set, ret_valid and ret_last will not be set. block will not be wr also.
+  way_wr_en := miss_buffer_replace_way & Mux(io.input.ret_valid,
+    B((BigInt(1) << CacheConfig.Ways) - 1, CacheConfig.Ways bits), B(0, CacheConfig.Ways bits))
 
   io.output.cache_miss := main_state_is_refill && io.input.ret_last && !(request_buffer_uncache_en || request_buffer_icacop)
 
@@ -304,11 +342,11 @@ case class ICache() extends Component {
       !request_buffer_offset(3 downto 2).andR &&
       !(request_buffer_uncache_en || request_buffer_icacop)
 
-  for (i <- 0 until 2; j <- 0 until 4) {
+  for (i <- 0 until CacheConfig.Ways; j <- 0 until CacheConfig.Banks) {
     /*===============================bank addra logic==============================*/
 
-    way_bank_addra(i)(j) := Mux(io.output.addr_ok, real_index, B(0, 8 bits)) | /*lookup*/
-        Mux(!io.output.addr_ok, request_buffer_index, B(0, 8 bits))
+    way_bank_addra(i)(j) := Mux(io.output.addr_ok, real_index, B(0, CacheConfig.IndexWidth bits)) | /*lookup*/
+        Mux(!io.output.addr_ok, request_buffer_index, B(0, CacheConfig.IndexWidth bits))
 
     /*===============================bank we logic=================================*/
 
@@ -324,12 +362,12 @@ case class ICache() extends Component {
     way_bank_ena(i)(j) := (!(request_buffer_uncache_en || cacop_op_mode0)) || main_state_is_idle || main_state_is_lookup
   }
 
-  for (i <- 0 until 2) {
+  for (i <- 0 until CacheConfig.Ways) {
     /*===============================tagv addra logic==============================*/
 
     way_tagv_addra(i) := Mux(io.output.addr_ok || (io.input.icacop_op_en &&
-        (main_state_is_idle || main_state_is_lookup)), real_index, B(0, 8 bits)) |
-        Mux(main_state_is_replace || main_state_is_refill, request_buffer_index, B(0, 8 bits))
+        (main_state_is_idle || main_state_is_lookup)), real_index, B(0, CacheConfig.IndexWidth bits)) |
+        Mux(main_state_is_replace || main_state_is_refill, request_buffer_index, B(0, CacheConfig.IndexWidth bits))
 
     /*===============================tagv ena logic================================*/
 
@@ -342,12 +380,13 @@ case class ICache() extends Component {
 
     /*===============================tagv dina logic===============================*/
 
-    way_tagv_dina(i) := Mux(cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2_hit_wr, B(0, 21 bits), request_buffer_tag ## True)
+    way_tagv_dina(i) := Mux(cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2_hit_wr,
+      B(0, CacheConfig.TagvWidth bits), request_buffer_tag ## True)
   }
 
   /*==============================================================================*/
 
-  val data_ram = Seq.tabulate(2, 4) { (i, j) =>
+  val data_ram = Seq.tabulate(CacheConfig.Ways, CacheConfig.Banks) { (i, j) =>
     val u = DataBankSram()
     u.io.input.addra := way_bank_addra(i)(j)
     u.io.input.dina  := way_bank_dina(i)(j)
@@ -357,7 +396,7 @@ case class ICache() extends Component {
     u
   }
 
-  val tagv_ram = Seq.tabulate(2) { i =>
+  val tagv_ram = Seq.tabulate(CacheConfig.Ways) { i =>
     // [20:1] tag     [0:0] v
     val u = TagvSram()
     u.io.input.addra := way_tagv_addra(i)
@@ -367,9 +406,6 @@ case class ICache() extends Component {
     u.io.input.wea   := way_tagv_wea(i)
     u
   }
-
-  val lfsr = Lfsr()
-  random_val := lfsr.io.output.random_val
 
   main_state_is_idle    := main_state === main_idle
   main_state_is_lookup  := main_state === main_lookup

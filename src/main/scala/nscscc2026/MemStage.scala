@@ -80,8 +80,8 @@ case class MemStage() extends Component {
       val csr_datm = in Bits(2 bits)
       val disable_cache = in Bool()
       val lladdr = in Bits(28 bits)
-      val data_index_diff = in Bits(8 bits)
-      val data_tag_diff = in Bits(20 bits)
+      val data_index_diff = in Bits(CacheConfig.IndexWidth bits)
+      val data_tag_diff = in Bits(CacheConfig.TagWidth bits)
       val data_offset_diff = in Bits(4 bits)
       val data_tlb_found = in Bool()
       val data_tlb_index = in Bits(5 bits)
@@ -221,7 +221,7 @@ case class MemStage() extends Component {
   val mem_slot1_older = exe_to_mem_reg.io.output.mem_slot1_older
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
-  val tmp_data_index   = Reg(Bits(8 bits))
+  val tmp_data_index   = Reg(Bits(CacheConfig.IndexWidth bits))
   val tmp_data_offset  = Reg(Bits(4 bits))
 
   // ---------------------------------------------------------- combinational

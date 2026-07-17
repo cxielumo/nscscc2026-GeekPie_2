@@ -41,16 +41,16 @@ case class AddrTrans(tlbnum: Int = 32) extends Component {
     }
 
     val output = new Bundle {
-      val inst_index = out Bits (8 bits)
-      val inst_tag = out Bits (20 bits)
+      val inst_index = out Bits (CacheConfig.IndexWidth bits)
+      val inst_tag = out Bits (CacheConfig.TagWidth bits)
       val inst_offset = out Bits (4 bits)
       val inst_tlb_found = out Bool ()
       val inst_tlb_v = out Bool ()
       val inst_tlb_d = out Bool ()
       val inst_tlb_mat = out Bits (2 bits)
       val inst_tlb_plv = out Bits (2 bits)
-      val data_index = out Bits (8 bits)
-      val data_tag = out Bits (20 bits)
+      val data_index = out Bits (CacheConfig.IndexWidth bits)
+      val data_tag = out Bits (CacheConfig.TagWidth bits)
       val data_offset = out Bits (4 bits)
       val data_tlb_found = out Bool ()
       val data_tlb_index = out Bits (5 bits)
@@ -236,10 +236,12 @@ case class AddrTrans(tlbnum: Int = 32) extends Component {
                     inst_vaddr_buffer))
 
   io.output.inst_offset := io.input.inst_vaddr(3 downto 0)
-  io.output.inst_index  := io.input.inst_vaddr(11 downto 4)
+  io.output.inst_index  := io.input.inst_vaddr(CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth)
   io.output.inst_tag    := Mux(io.input.inst_addr_trans_en,
-                        Mux(s0_ps === B(12, 6 bits), s0_ppn, s0_ppn(19 downto 10) ## inst_paddr(21 downto 12)),
-                        inst_paddr(31 downto 12))
+                        Mux(s0_ps === B(12, 6 bits),
+                          s0_ppn ## inst_paddr(11 downto CacheConfig.TagLsb),
+                          s0_ppn(19 downto 10) ## inst_paddr(21 downto CacheConfig.TagLsb)),
+                        inst_paddr(31 downto CacheConfig.TagLsb))
 
   data_paddr := Mux(pg_mode && io.input.data_dmw0_en && !io.input.cacop_op_mode_di,
                     io.input.csr_dmw0(27 downto 25) ## data_vaddr_buffer(28 downto 0),
@@ -248,9 +250,11 @@ case class AddrTrans(tlbnum: Int = 32) extends Component {
                     data_vaddr_buffer))
 
   io.output.data_offset := io.input.data_vaddr(3 downto 0)
-  io.output.data_index  := io.input.data_vaddr(11 downto 4)
+  io.output.data_index  := io.input.data_vaddr(CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth)
   io.output.data_tag    := Mux(io.input.data_addr_trans_en,
-                        Mux(s1_ps === B(12, 6 bits), s1_ppn, s1_ppn(19 downto 10) ## data_paddr(21 downto 12)),
-                        data_paddr(31 downto 12))
+                        Mux(s1_ps === B(12, 6 bits),
+                          s1_ppn ## data_paddr(11 downto CacheConfig.TagLsb),
+                          s1_ppn(19 downto 10) ## data_paddr(21 downto CacheConfig.TagLsb)),
+                        data_paddr(31 downto CacheConfig.TagLsb))
 }
 
