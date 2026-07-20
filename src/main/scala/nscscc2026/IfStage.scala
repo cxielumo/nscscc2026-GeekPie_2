@@ -193,6 +193,12 @@ case class IfStage() extends Component {
 
   def isJirl(inst: Bits): Bool = Tools.decode(inst(31 downto 26))(0x13)
 
+  def isConditionalBru(inst: Bits): Bool = {
+    val op_31_26_d = Tools.decode(inst(31 downto 26))
+    op_31_26_d(0x16) | op_31_26_d(0x17) | op_31_26_d(0x18) |
+      op_31_26_d(0x19) | op_31_26_d(0x1a) | op_31_26_d(0x1b)
+  }
+
   def isAgu(inst: Bits): Bool = {
     val op_31_26_d = Tools.decode(inst(31 downto 26))
     val op_25_22_d = Tools.decode(inst(25 downto 22))
@@ -202,11 +208,16 @@ case class IfStage() extends Component {
        op_25_22_d(0x8) | op_25_22_d(0x9))
   }
 
-  def writesSlot0Dest(inst: Bits): Bool = isSimpleAlu(inst) | isBl(inst) | isJirl(inst) | isAgu(inst)
+  def writesPairDest(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst) | isDiv(inst) |
+    isBl(inst) | isJirl(inst) | isAgu(inst)
 
   def isSlot0Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isBru(inst) | isAgu(inst)
 
   def isSlot1Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst)
+
+  def isSwapSlot0Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isBru(inst)
+
+  def isSwapSlot1Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst) | isDiv(inst)
 
   def needRj(inst: Bits): Bool = {
     val op_31_26 = inst(31 downto 26)
@@ -251,15 +262,19 @@ case class IfStage() extends Component {
   }
 
   val pairDest0 = Mux(isBl(if_inst), B(1, 5 bits), if_inst(4 downto 0))
-  val pairDest0Valid = writesSlot0Dest(if_inst) && (pairDest0 =/= B(0, 5 bits))
+  val pairDest0Valid = writesPairDest(if_inst) && (pairDest0 =/= B(0, 5 bits))
   val pairRj1   = if_inst_next(9 downto 5)
-  val pairRk1   = if_inst_next(14 downto 10)
+  val pairRkd1  = Mux(isConditionalBru(if_inst_next), if_inst_next(4 downto 0), if_inst_next(14 downto 10))
+  val pairNeedRj1 = needRj(if_inst_next) | isConditionalBru(if_inst_next) | isJirl(if_inst_next)
+  val pairNeedRkd1 = needRk(if_inst_next) | isConditionalBru(if_inst_next)
   val bruDivPair = isBru(if_inst) && isDiv(if_inst_next)
+  val normalPair = isSlot0Pairable(if_inst) &&
+                   (isSlot1Pairable(if_inst_next) || bruDivPair)
+  val swapPair = isSwapSlot1Pairable(if_inst) && isSwapSlot0Pairable(if_inst_next)
   val if_static_pair_valid = if_inst_next_valid &&
-                             isSlot0Pairable(if_inst) &&
-                             (isSlot1Pairable(if_inst_next) || bruDivPair) &&
-                             !(pairDest0Valid && needRj(if_inst_next) && (pairRj1 === pairDest0)) &&
-                             !(pairDest0Valid && needRk(if_inst_next) && (pairRk1 === pairDest0)) &&
+                             (normalPair || swapPair) &&
+                             !(pairDest0Valid && pairNeedRj1 && (pairRj1 === pairDest0)) &&
+                             !(pairDest0Valid && pairNeedRkd1 && (pairRkd1 === pairDest0)) &&
                              !(pairDest0Valid && (if_inst_next(4 downto 0) === pairDest0))
 
   // uncache / addr-trans mode judgement
@@ -479,4 +494,3 @@ case class IfStage() extends Component {
   pfs_to_if_reg.io.input.pfs_excp           := pfs_excp
   pfs_to_if_reg.io.input.pfs_excp_num       := pfs_excp_num
 }
-

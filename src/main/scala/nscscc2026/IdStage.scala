@@ -493,6 +493,7 @@ case class IdStage() extends Component {
                           id1_inst_bltu |
                           id1_inst_bge |
                           id1_inst_bgeu
+  val id1_rkd_addr = Mux(id1_src_reg_is_rd, id1_rd, id1_rk)
   val id1_src1_is_pc  = id1_inst_jirl | id1_inst_bl | id1_inst_pcaddi | id1_inst_pcaddu12i
   val id1_src2_is_imm = id1_need_ui5 | id1_need_si12 | id1_need_ui12 | id1_need_si20 | id1_need_si20_pc
   val id1_src2_is_4   = id1_inst_jirl | id1_inst_bl
@@ -871,15 +872,15 @@ case class IdStage() extends Component {
   val id1_rj_value      = rf3_forward_cat(31 downto 0)
 
   val rf4_forward_cat =
-    Mux((id1_rk === exe_forward_reg) && exe_forward_enable && id1_need_rkd,
+    Mux((id1_rkd_addr === exe_forward_reg) && exe_forward_enable && id1_need_rkd,
         exe_dep_need_stall ## exe_forward_data,
-    Mux((id1_rk === exe1_forward_reg) && exe1_forward_enable && id1_need_rkd,
+    Mux((id1_rkd_addr === exe1_forward_reg) && exe1_forward_enable && id1_need_rkd,
         exe1_dep_need_stall ## exe1_forward_data,
-    Mux((id1_rk === exe2_forward_reg) && exe2_forward_enable && id1_need_rkd,
+    Mux((id1_rkd_addr === exe2_forward_reg) && exe2_forward_enable && id1_need_rkd,
         exe2_dep_need_stall ## exe2_forward_data,
-    Mux((id1_rk === mem_forward_reg) && mem_forward_enable && id1_need_rkd,
+    Mux((id1_rkd_addr === mem_forward_reg) && mem_forward_enable && id1_need_rkd,
         mem_dep_need_stall ## mem_forward_data,
-    Mux((id1_rk === mem1_forward_reg) && mem1_forward_enable && id1_need_rkd,
+    Mux((id1_rkd_addr === mem1_forward_reg) && mem1_forward_enable && id1_need_rkd,
         mem1_dep_need_stall ## mem1_forward_data,
         False ## rf_rdata4)))))
   val rf4_forward_stall = rf4_forward_cat(32)
@@ -1070,7 +1071,7 @@ case class IdStage() extends Component {
   val id1_dep_on_ds0 = id_valid &&
                        gr_we &&
                        (dest =/= B(0, 5 bits)) &&
-                       ((id1_need_rj && (id1_rj === dest)) || (id1_need_rkd && (id1_rk === dest)))
+                       ((id1_need_rj && (id1_rj === dest)) || (id1_need_rkd && (id1_rkd_addr === dest)))
   val base_dual_issue_valid = id_valid &&
                               id_slot1_valid &&
                               id_ready_go &&
@@ -1218,4 +1219,3 @@ case class IdStage() extends Component {
   // debug
   io.output.debug_rf_rdata1 := rf_raddr1.resized
 }
-

@@ -94,7 +94,7 @@ case class Top() extends Component {
     val wb_stage     = WbStage()
     val u_csr        = Csr(CpuDefs.TLBNUM)
     val axi_bridge   = AxiBridge()
-    val addr_trans   = AddrTrans(CpuDefs.TLBNUM)
+    val addr_trans   = new MMU(CpuDefs.TLBNUM)
     val icache       = ICache()
     val dcache       = DCache()
     val btb          = Btb()
@@ -469,7 +469,6 @@ case class Top() extends Component {
       addr_trans.io.input.cacop_op_mode_di   := mem_stage.io.output.cacop_op_mode_di
       addr_trans.io.input.tlbfill_en         := wb_stage.io.output.tlbfill_en
       addr_trans.io.input.tlbwr_en           := wb_stage.io.output.tlbwr_en
-      addr_trans.io.input.rand_index         := u_csr.io.output.rand_index
       addr_trans.io.input.tlbehi_in          := u_csr.io.output.tlbehi_out
       addr_trans.io.input.tlbelo0_in         := u_csr.io.output.tlbelo0_out
       addr_trans.io.input.tlbelo1_in         := u_csr.io.output.tlbelo1_out
@@ -632,7 +631,7 @@ case class Top() extends Component {
       val cmt_ertn         = Reg(Bool()) init (False)
       val cmt_csr_ecode    = Reg(Bits(6 bits)) init (0)
       val cmt_tlbfill_en   = Reg(Bool()) init (False)
-      val cmt_rand_index   = Reg(Bits(5 bits)) init (0)
+      val cmt_tlbfill_index = Reg(Bits(5 bits)) init (0)
       val trap             = Reg(Bool()) init (False)
       val trap_code        = Reg(Bits(8 bits)) init (0)
       val cycleCnt         = Reg(Bits(64 bits)) init (0)
@@ -667,7 +666,7 @@ case class Top() extends Component {
           cmt_ertn         := wb_stage.io.output.ertn_flush
           cmt_csr_ecode    := wb_stage.io.output.csr_ecode
           cmt_tlbfill_en   := wb_stage.io.output.tlbfill_en
-          cmt_rand_index   := u_csr.io.output.rand_index
+          cmt_tlbfill_index := addr_trans.io.output.tlbfill_index
           trap             := False
           trap_code        := id_stage.io.output.rf_to_diff(10)(7 downto 0)
           cycleCnt         := (cycleCnt.asUInt + 1).asBits
@@ -686,7 +685,7 @@ case class Top() extends Component {
         difftestInstrCommit.io.input.instr          := cmt_inst
         difftestInstrCommit.io.input.skip           := False
         difftestInstrCommit.io.input.is_TLBFILL     := cmt_tlbfill_en
-        difftestInstrCommit.io.input.TLBFILL_index  := cmt_rand_index
+        difftestInstrCommit.io.input.TLBFILL_index  := cmt_tlbfill_index
         difftestInstrCommit.io.input.is_CNTinst     := cmt_cnt_inst
         difftestInstrCommit.io.input.timer_64_value := cmt_timer_64
         difftestInstrCommit.io.input.wen            := cmt_wen

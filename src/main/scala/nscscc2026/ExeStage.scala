@@ -321,6 +321,11 @@ case class ExeStage() extends Component {
   val div_result = Mux(div_done, div_result_hold, exe_slot2.io.output.div_result)
   val mod_result = Mux(div_done, mod_result_hold, exe_slot2.io.output.mod_result)
   val div_wait = exe_slot2_req && !div_done && !div_complete
+  val div_forward_op = Mux(exe_slot2_use_slot1, exe_slot1_mul_op, exe_mul_div_op)
+  val div_forward_dest = Mux(exe_slot2_use_slot1, exe_slot1_dest, exe_dest)
+  val div_forward_gr_we = Mux(exe_slot2_use_slot1, exe_slot1_gr_we, exe_gr_we)
+  val div_forward_enable = exe_slot2_req && div_forward_gr_we && (div_forward_dest =/= B(0, 5 bits))
+  val div_forward_data = Mux(div_forward_op(2), div_result, mod_result)
   val slot0_div_accepted = exe_slot2.io.output.div_accept && !exe_slot2_use_slot1
   val slot1_div_accepted = exe_slot2.io.output.div_accept && exe_slot2_use_slot1
 
@@ -535,7 +540,7 @@ case class ExeStage() extends Component {
   io.output.exe_mul_div_sign := exe_slot2.io.output.exe_mul_div_sign
   io.output.div_result       := div_result
   io.output.mod_result       := mod_result
-  io.output.exe_slot2_to_id_forward_bus := B(0, CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
+  io.output.exe_slot2_to_id_forward_bus := div_wait ## div_forward_enable ## div_forward_dest ## div_forward_data
   io.output.exe_slot2_to_rf_bus := B(0, CpuDefs.WB_TO_RF_BUS_WD bits)
   io.output.exe_slot2_busy := exe_slot2.io.output.div_busy || (exe_slot2_req && !div_done)
   io.output.mul_result       := exe_slot1.io.output.mul_result
@@ -569,5 +574,4 @@ case class ExeStage() extends Component {
   io.output.btb_right_orien     := exe_slot3.io.output.btb_right_orien
   io.output.btb_right_target    := exe_slot3.io.output.btb_right_target
 }
-
 

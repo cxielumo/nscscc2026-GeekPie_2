@@ -53,7 +53,6 @@ case class Csr(tlbnum: Int = 32) extends Component {
       val tlbrentry_out = out Bits (32 bits)
       val disable_cache_out = out Bool ()
       val asid_out = out Bits (10 bits)
-      val rand_index = out Bits (5 bits)
       val tlbehi_out = out Bits (32 bits)
       val tlbelo0_out = out Bits (32 bits)
       val tlbelo1_out = out Bits (32 bits)
@@ -525,7 +524,6 @@ case class Csr(tlbnum: Int = 32) extends Component {
   io.output.tlbelo0_out  := csr_tlbelo0
   io.output.tlbelo1_out  := csr_tlbelo1
   io.output.tlbidx_out   := csr_tlbidx
-  io.output.rand_index   := timer_64(4 downto 0)
   io.output.disable_cache_out := csr_disable_cache(0)
 
   // pg_out : first term (excp_tlbrefill & 0) is always 0, omitted
@@ -617,4 +615,3 @@ case class Csr(tlbnum: Int = 32) extends Component {
   io.output.csr_pgdl_diff      := csr_pgdl
   io.output.csr_pgdh_diff      := csr_pgdh
 }
-
