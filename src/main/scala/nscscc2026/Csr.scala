@@ -133,6 +133,11 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val CPUCFG_12     = B(0xc2,  14 bits)
   val CPUCFG_13     = B(0xc3,  14 bits)
 
+  val cacheGeometry =
+    (CacheConfig.OffsetWidth << 24) |
+    (CacheConfig.IndexWidth << 16) |
+    (CacheConfig.Ways - 1)
+
   // ---- registers ----
   // crmd reset: PLV=0,IE=0,DA=1,PG=0,DATF=0,DATM=0,[31:9]=0 -> 0x8 (DA=bit3)
   val csr_crmd    = Reg(Bits(32 bits)) init (B(0x8, 32 bits))
@@ -168,8 +173,8 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val csr_cpucfg1  = Reg(Bits(32 bits)) init (B(0x1f1f4,    32 bits))
   val csr_cpucfg2  = Reg(Bits(32 bits)) init (B(0x0,        32 bits))
   val csr_cpucfg10 = Reg(Bits(32 bits)) init (B(0x5,        32 bits))
-  val csr_cpucfg11 = Reg(Bits(32 bits)) init (B(0x04080001, 32 bits))
-  val csr_cpucfg12 = Reg(Bits(32 bits)) init (B(0x04080001, 32 bits))
+  val csr_cpucfg11 = Reg(Bits(32 bits)) init (B(cacheGeometry, 32 bits))
+  val csr_cpucfg12 = Reg(Bits(32 bits)) init (B(cacheGeometry, 32 bits))
   val csr_cpucfg13 = Reg(Bits(32 bits)) init (B(0x0,        32 bits))
 
   // Reset-only constant CSRs; keep them as registers to match the original reset model.

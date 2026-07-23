@@ -8,6 +8,11 @@ object CpuDefs {
   val IF_TO_ID_SLOT_WD     = 111
   val IF_TO_ID_BUS_WD      = IF_TO_ID_SLOT_WD * 2 + 1
   val BRU_OP_WD            = 9
+  val ISSUE_SLOT_WD        = 2
+  val ISSUE_SLOT0          = 0
+  val ISSUE_SLOT1          = 1
+  val ISSUE_SLOT2          = 2
+  val ISSUE_SLOT3          = 3
   val ID_TO_EXE_BUS_WD      = 350 + 32 + BTB_INDEX_WD + 2 + BRU_OP_WD
   val EXE_TO_MEM_BUS_WD      = 425
   val MEM_TO_WB_BUS_WD      = 493
@@ -36,4 +41,3 @@ object CpuDefs {
 
   val ESUBCODE_ADEF = 0x0
 }
-

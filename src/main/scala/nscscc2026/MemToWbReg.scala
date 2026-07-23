@@ -57,7 +57,16 @@ case class MemToWbReg() extends Component {
       val wb_slot1_result = in Bits(32 bits)
       val wb_slot1_inst = in Bits(32 bits)
       val wb_slot1_pc = in Bits(32 bits)
-      val wb_slot1_older = in Bool()
+      val wb_slot1_excp = in Bool()
+      val wb_slot1_excp_num = in Bits(16 bits)
+      val wb_slot1_error_va = in Bits(32 bits)
+      val wb_slot1_access_mem = in Bool()
+      val wb_slot1_inst_ld_en = in Bits(8 bits)
+      val wb_slot1_inst_st_en = in Bits(8 bits)
+      val wb_slot1_st_data = in Bits(32 bits)
+      val wb_slot1_ld_vaddr = in Bits(32 bits)
+      val wb_slot1_ld_paddr = in Bits(32 bits)
+      val wb_slot1_data_uc = in Bool()
     }
 
     val output = new Bundle {
@@ -111,7 +120,16 @@ case class MemToWbReg() extends Component {
       val wb_slot1_result = out Bits(32 bits)
       val wb_slot1_inst = out Bits(32 bits)
       val wb_slot1_pc = out Bits(32 bits)
-      val wb_slot1_older = out Bool()
+      val wb_slot1_excp = out Bool()
+      val wb_slot1_excp_num = out Bits(16 bits)
+      val wb_slot1_error_va = out Bits(32 bits)
+      val wb_slot1_access_mem = out Bool()
+      val wb_slot1_inst_ld_en = out Bits(8 bits)
+      val wb_slot1_inst_st_en = out Bits(8 bits)
+      val wb_slot1_st_data = out Bits(32 bits)
+      val wb_slot1_ld_vaddr = out Bits(32 bits)
+      val wb_slot1_ld_paddr = out Bits(32 bits)
+      val wb_slot1_data_uc = out Bool()
     }
   }
 
@@ -165,7 +183,16 @@ case class MemToWbReg() extends Component {
   val wb_slot1_result = Reg(Bits(32 bits)) init 0
   val wb_slot1_inst = Reg(Bits(32 bits)) init 0
   val wb_slot1_pc = Reg(Bits(32 bits)) init 0
-  val wb_slot1_older = Reg(Bool()) init False
+  val wb_slot1_excp = Reg(Bool()) init False
+  val wb_slot1_excp_num = Reg(Bits(16 bits)) init 0
+  val wb_slot1_error_va = Reg(Bits(32 bits)) init 0
+  val wb_slot1_access_mem = Reg(Bool()) init False
+  val wb_slot1_inst_ld_en = Reg(Bits(8 bits)) init 0
+  val wb_slot1_inst_st_en = Reg(Bits(8 bits)) init 0
+  val wb_slot1_st_data = Reg(Bits(32 bits)) init 0
+  val wb_slot1_ld_vaddr = Reg(Bits(32 bits)) init 0
+  val wb_slot1_ld_paddr = Reg(Bits(32 bits)) init 0
+  val wb_slot1_data_uc = Reg(Bool()) init False
 
   when(io.input.flush) {
     wb_valid := False
@@ -224,7 +251,16 @@ case class MemToWbReg() extends Component {
     wb_slot1_result := io.input.wb_slot1_result
     wb_slot1_inst := io.input.wb_slot1_inst
     wb_slot1_pc := io.input.wb_slot1_pc
-    wb_slot1_older := io.input.wb_slot1_older
+    wb_slot1_excp := io.input.wb_slot1_excp
+    wb_slot1_excp_num := io.input.wb_slot1_excp_num
+    wb_slot1_error_va := io.input.wb_slot1_error_va
+    wb_slot1_access_mem := io.input.wb_slot1_access_mem
+    wb_slot1_inst_ld_en := io.input.wb_slot1_inst_ld_en
+    wb_slot1_inst_st_en := io.input.wb_slot1_inst_st_en
+    wb_slot1_st_data := io.input.wb_slot1_st_data
+    wb_slot1_ld_vaddr := io.input.wb_slot1_ld_vaddr
+    wb_slot1_ld_paddr := io.input.wb_slot1_ld_paddr
+    wb_slot1_data_uc := io.input.wb_slot1_data_uc
   }
 
   io.output.wb_valid := wb_valid
@@ -277,6 +313,14 @@ case class MemToWbReg() extends Component {
   io.output.wb_slot1_result := wb_slot1_result
   io.output.wb_slot1_inst := wb_slot1_inst
   io.output.wb_slot1_pc := wb_slot1_pc
-  io.output.wb_slot1_older := wb_slot1_older
+  io.output.wb_slot1_excp := wb_slot1_excp
+  io.output.wb_slot1_excp_num := wb_slot1_excp_num
+  io.output.wb_slot1_error_va := wb_slot1_error_va
+  io.output.wb_slot1_access_mem := wb_slot1_access_mem
+  io.output.wb_slot1_inst_ld_en := wb_slot1_inst_ld_en
+  io.output.wb_slot1_inst_st_en := wb_slot1_inst_st_en
+  io.output.wb_slot1_st_data := wb_slot1_st_data
+  io.output.wb_slot1_ld_vaddr := wb_slot1_ld_vaddr
+  io.output.wb_slot1_ld_paddr := wb_slot1_ld_paddr
+  io.output.wb_slot1_data_uc := wb_slot1_data_uc
 }
-

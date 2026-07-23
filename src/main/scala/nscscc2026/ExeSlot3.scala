@@ -22,6 +22,8 @@ case class ExeSlot3() extends Component {
 
     val output = new Bundle {
       val br_inst = out Bool()
+      val link_valid = out Bool()
+      val link_result = out Bits(32 bits)
       val br_flush = out Bool()
       val br_flush_target = out Bits(32 bits)
       val btb_operate_en = out Bool()
@@ -52,6 +54,8 @@ case class ExeSlot3() extends Component {
   u_bru.io.input.pred_index  := io.input.exe_btb_index
 
   io.output.br_inst          := u_bru.io.output.br_inst
+  io.output.link_valid       := io.input.exe_valid && (io.input.exe_bru_op(7) || io.input.exe_bru_op(6))
+  io.output.link_result      := (io.input.exe_pc.asUInt + U(4, 32 bits)).asBits
   io.output.br_flush         := u_bru.io.output.flush
   io.output.br_flush_target  := u_bru.io.output.flush_target
   io.output.btb_operate_en   := u_bru.io.output.btb_operate_en

@@ -58,7 +58,17 @@ case class ExeToMemReg() extends Component {
       val mem_slot1_mul_op = in Bits(4 bits)
       val mem_slot1_inst = in Bits(32 bits)
       val mem_slot1_pc = in Bits(32 bits)
-      val mem_slot1_older = in Bool()
+      val mem_slot1_mem_sign_exted = in Bool()
+      val mem_slot1_mem_size = in Bits(2 bits)
+      val mem_slot1_load_op = in Bool()
+      val mem_slot1_store_op = in Bool()
+      val mem_slot1_st_data = in Bits(32 bits)
+      val mem_slot1_ld_vaddr = in Bits(32 bits)
+      val mem_slot1_inst_ld_en = in Bits(8 bits)
+      val mem_slot1_inst_st_en = in Bits(8 bits)
+      val mem_slot1_error_va = in Bits(32 bits)
+      val mem_slot1_excp = in Bool()
+      val mem_slot1_excp_num = in Bits(10 bits)
     }
 
     val output = new Bundle {
@@ -113,7 +123,17 @@ case class ExeToMemReg() extends Component {
       val mem_slot1_mul_op = out Bits(4 bits)
       val mem_slot1_inst = out Bits(32 bits)
       val mem_slot1_pc = out Bits(32 bits)
-      val mem_slot1_older = out Bool()
+      val mem_slot1_mem_sign_exted = out Bool()
+      val mem_slot1_mem_size = out Bits(2 bits)
+      val mem_slot1_load_op = out Bool()
+      val mem_slot1_store_op = out Bool()
+      val mem_slot1_st_data = out Bits(32 bits)
+      val mem_slot1_ld_vaddr = out Bits(32 bits)
+      val mem_slot1_inst_ld_en = out Bits(8 bits)
+      val mem_slot1_inst_st_en = out Bits(8 bits)
+      val mem_slot1_error_va = out Bits(32 bits)
+      val mem_slot1_excp = out Bool()
+      val mem_slot1_excp_num = out Bits(10 bits)
     }
   }
 
@@ -168,7 +188,17 @@ case class ExeToMemReg() extends Component {
   val mem_slot1_mul_op = Reg(Bits(4 bits)) init 0
   val mem_slot1_inst = Reg(Bits(32 bits)) init 0
   val mem_slot1_pc = Reg(Bits(32 bits)) init 0
-  val mem_slot1_older = Reg(Bool()) init False
+  val mem_slot1_mem_sign_exted = Reg(Bool()) init False
+  val mem_slot1_mem_size = Reg(Bits(2 bits)) init 0
+  val mem_slot1_load_op = Reg(Bool()) init False
+  val mem_slot1_store_op = Reg(Bool()) init False
+  val mem_slot1_st_data = Reg(Bits(32 bits)) init 0
+  val mem_slot1_ld_vaddr = Reg(Bits(32 bits)) init 0
+  val mem_slot1_inst_ld_en = Reg(Bits(8 bits)) init 0
+  val mem_slot1_inst_st_en = Reg(Bits(8 bits)) init 0
+  val mem_slot1_error_va = Reg(Bits(32 bits)) init 0
+  val mem_slot1_excp = Reg(Bool()) init False
+  val mem_slot1_excp_num = Reg(Bits(10 bits)) init 0
 
   when(io.input.flush) {
     mem_valid := False
@@ -228,7 +258,17 @@ case class ExeToMemReg() extends Component {
     mem_slot1_mul_op := io.input.mem_slot1_mul_op
     mem_slot1_inst := io.input.mem_slot1_inst
     mem_slot1_pc := io.input.mem_slot1_pc
-    mem_slot1_older := io.input.mem_slot1_older
+    mem_slot1_mem_sign_exted := io.input.mem_slot1_mem_sign_exted
+    mem_slot1_mem_size := io.input.mem_slot1_mem_size
+    mem_slot1_load_op := io.input.mem_slot1_load_op
+    mem_slot1_store_op := io.input.mem_slot1_store_op
+    mem_slot1_st_data := io.input.mem_slot1_st_data
+    mem_slot1_ld_vaddr := io.input.mem_slot1_ld_vaddr
+    mem_slot1_inst_ld_en := io.input.mem_slot1_inst_ld_en
+    mem_slot1_inst_st_en := io.input.mem_slot1_inst_st_en
+    mem_slot1_error_va := io.input.mem_slot1_error_va
+    mem_slot1_excp := io.input.mem_slot1_excp
+    mem_slot1_excp_num := io.input.mem_slot1_excp_num
   }
 
   io.output.mem_valid := mem_valid
@@ -282,6 +322,15 @@ case class ExeToMemReg() extends Component {
   io.output.mem_slot1_mul_op := mem_slot1_mul_op
   io.output.mem_slot1_inst := mem_slot1_inst
   io.output.mem_slot1_pc := mem_slot1_pc
-  io.output.mem_slot1_older := mem_slot1_older
+  io.output.mem_slot1_mem_sign_exted := mem_slot1_mem_sign_exted
+  io.output.mem_slot1_mem_size := mem_slot1_mem_size
+  io.output.mem_slot1_load_op := mem_slot1_load_op
+  io.output.mem_slot1_store_op := mem_slot1_store_op
+  io.output.mem_slot1_st_data := mem_slot1_st_data
+  io.output.mem_slot1_ld_vaddr := mem_slot1_ld_vaddr
+  io.output.mem_slot1_inst_ld_en := mem_slot1_inst_ld_en
+  io.output.mem_slot1_inst_st_en := mem_slot1_inst_st_en
+  io.output.mem_slot1_error_va := mem_slot1_error_va
+  io.output.mem_slot1_excp := mem_slot1_excp
+  io.output.mem_slot1_excp_num := mem_slot1_excp_num
 }
-

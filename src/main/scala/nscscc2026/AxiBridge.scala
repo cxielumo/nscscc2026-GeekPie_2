@@ -30,6 +30,7 @@ case class AxiBridge() extends Component {
       val data_rd_req = in Bool()
       val data_rd_type = in Bits (3 bits)
       val data_rd_addr = in Bits (32 bits)
+      val data_rd_preld = in Bool()
       val data_wr_req = in Bool()
       val data_wr_type = in Bits (3 bits)
       val data_wr_addr = in Bits (32 bits)
@@ -153,10 +154,13 @@ case class AxiBridge() extends Component {
   val rd_requst_can_receive =
     rd_requst_state_is_empty && !(write_wait_enable && !(io.input.bvalid && bready))
 
+  val data_rd_wins = io.input.data_rd_req && (!io.input.data_rd_preld || !io.input.inst_rd_req)
+  val inst_rd_wins = io.input.inst_rd_req && (!io.input.data_rd_req || io.input.data_rd_preld)
+
   io.output.write_buffer_empty := (write_buffer_num === B(0, 3 bits)) && !write_wait_enable
 
-  io.output.data_rd_rdy := rd_requst_can_receive
-  io.output.inst_rd_rdy := !io.input.data_rd_req && rd_requst_can_receive
+  io.output.data_rd_rdy := rd_requst_can_receive && (!io.input.data_rd_preld || !io.input.inst_rd_req)
+  io.output.inst_rd_rdy := rd_requst_can_receive && (!io.input.data_rd_req || io.input.data_rd_preld)
 
   // read type must be cache line
   val data_rd_cache_line = io.input.data_rd_type === B"3'b100"
@@ -186,7 +190,7 @@ case class AxiBridge() extends Component {
   // read request state machine
   switch(read_requst_state) {
     is(read_requst_empty) {
-      when(io.input.data_rd_req) {
+      when(data_rd_wins) {
         when(write_wait_enable) {
           when(io.input.bvalid && bready) { // when wait write back, stop send read request. easiest way.
             read_requst_state := read_requst_ready
@@ -204,7 +208,7 @@ case class AxiBridge() extends Component {
           arlen   := data_real_rd_len
           arvalid := True
         }
-      }.elsewhen(io.input.inst_rd_req) {
+      }.elsewhen(inst_rd_wins) {
         when(write_wait_enable) {
           when(io.input.bvalid && bready) {
             read_requst_state := read_requst_ready
@@ -310,4 +314,3 @@ case class AxiBridge() extends Component {
     }
   }
 }
-

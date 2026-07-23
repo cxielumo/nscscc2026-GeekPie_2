@@ -27,6 +27,8 @@ case class IfStage() extends Component {
       val inst_rdata = in Bits (32 bits)
       val inst_rdata_next = in Bits (32 bits)
       val inst_rdata_next_valid = in Bool ()
+      val inst_rdata_next2 = in Bits (32 bits)
+      val inst_rdata_next2_valid = in Bool ()
       val csr_pg = in Bool ()
       val csr_da = in Bool ()
       val csr_dmw0 = in Bits (32 bits)
@@ -111,6 +113,8 @@ case class IfStage() extends Component {
   val inst_rd_buff          = Reg(Bits(32 bits))                        // no reset
   val inst_rd_next_buff     = Reg(Bits(32 bits))                        // no reset
   val inst_rd_next_buff_valid = Reg(Bool()) init (False)
+  val inst_rd_next2_buff    = Reg(Bits(32 bits))                        // no reset
+  val inst_rd_next2_buff_valid = Reg(Bool()) init (False)
   val inst_buff_enable      = Reg(Bool()) init (False)
 
   val pfs_to_if_reg = PfsToIfReg()
@@ -135,6 +139,8 @@ case class IfStage() extends Component {
   val if_inst = Mux(inst_buff_enable, inst_rd_buff, io.input.inst_rdata)
   val if_inst_next = Mux(inst_buff_enable, inst_rd_next_buff, io.input.inst_rdata_next)
   val if_inst_next_valid = Mux(inst_buff_enable, inst_rd_next_buff_valid, io.input.inst_rdata_next_valid)
+  val if_inst_next2 = Mux(inst_buff_enable, inst_rd_next2_buff, io.input.inst_rdata_next2)
+  val if_inst_next2_valid = Mux(inst_buff_enable, inst_rd_next2_buff_valid, io.input.inst_rdata_next2_valid)
 
   def isSimpleAlu(inst: Bits): Bool = {
     val op_31_26 = inst(31 downto 26)
@@ -208,16 +214,23 @@ case class IfStage() extends Component {
        op_25_22_d(0x8) | op_25_22_d(0x9))
   }
 
+  def isLoad(inst: Bits): Bool = {
+    val op_31_26_d = Tools.decode(inst(31 downto 26))
+    val op_25_22_d = Tools.decode(inst(25 downto 22))
+    op_31_26_d(0x0a) &
+      (op_25_22_d(0x0) | op_25_22_d(0x1) | op_25_22_d(0x2) |
+       op_25_22_d(0x8) | op_25_22_d(0x9))
+  }
+
+  def isStore(inst: Bits): Bool = {
+    val op_31_26_d = Tools.decode(inst(31 downto 26))
+    val op_25_22_d = Tools.decode(inst(25 downto 22))
+    op_31_26_d(0x0a) &
+      (op_25_22_d(0x4) | op_25_22_d(0x5) | op_25_22_d(0x6))
+  }
+
   def writesPairDest(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst) | isDiv(inst) |
-    isBl(inst) | isJirl(inst) | isAgu(inst)
-
-  def isSlot0Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isBru(inst) | isAgu(inst)
-
-  def isSlot1Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst)
-
-  def isSwapSlot0Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isBru(inst)
-
-  def isSwapSlot1Pairable(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst) | isDiv(inst)
+    isBl(inst) | isJirl(inst) | isLoad(inst)
 
   def needRj(inst: Bits): Bool = {
     val op_31_26 = inst(31 downto 26)
@@ -239,7 +252,8 @@ case class IfStage() extends Component {
     (op_31_26_d(0x00) & (op_25_22_d(0x8) | op_25_22_d(0x9) | op_25_22_d(0xa) |
       op_25_22_d(0xd) | op_25_22_d(0xe) | op_25_22_d(0xf))) |
     (op_31_26_d(0x00) & op_25_22_d(0x1) & op_21_20_d(0x0) &
-      (op_19_15_d(0x01) | op_19_15_d(0x09) | op_19_15_d(0x11)))
+      (op_19_15_d(0x01) | op_19_15_d(0x09) | op_19_15_d(0x11))) |
+    isAgu(inst)
   }
 
   def needRk(inst: Bits): Bool = {
@@ -261,21 +275,32 @@ case class IfStage() extends Component {
       (op_19_15_d(0x00) | op_19_15_d(0x01) | op_19_15_d(0x02) | op_19_15_d(0x03)))
   }
 
-  val pairDest0 = Mux(isBl(if_inst), B(1, 5 bits), if_inst(4 downto 0))
-  val pairDest0Valid = writesPairDest(if_inst) && (pairDest0 =/= B(0, 5 bits))
-  val pairRj1   = if_inst_next(9 downto 5)
-  val pairRkd1  = Mux(isConditionalBru(if_inst_next), if_inst_next(4 downto 0), if_inst_next(14 downto 10))
-  val pairNeedRj1 = needRj(if_inst_next) | isConditionalBru(if_inst_next) | isJirl(if_inst_next)
-  val pairNeedRkd1 = needRk(if_inst_next) | isConditionalBru(if_inst_next)
-  val bruDivPair = isBru(if_inst) && isDiv(if_inst_next)
-  val normalPair = isSlot0Pairable(if_inst) &&
-                   (isSlot1Pairable(if_inst_next) || bruDivPair)
-  val swapPair = isSwapSlot1Pairable(if_inst) && isSwapSlot0Pairable(if_inst_next)
-  val if_static_pair_valid = if_inst_next_valid &&
-                             (normalPair || swapPair) &&
-                             !(pairDest0Valid && pairNeedRj1 && (pairRj1 === pairDest0)) &&
-                             !(pairDest0Valid && pairNeedRkd1 && (pairRkd1 === pairDest0)) &&
-                             !(pairDest0Valid && (if_inst_next(4 downto 0) === pairDest0))
+  def staticPairValid(first: Bits, second: Bits, secondValid: Bool): Bool = {
+    val dest0 = Mux(isBl(first), B(1, 5 bits), first(4 downto 0))
+    val dest0Valid = writesPairDest(first) && (dest0 =/= B(0, 5 bits))
+    val dest1 = Mux(isBl(second), B(1, 5 bits), second(4 downto 0))
+    val dest1Valid = writesPairDest(second) && (dest1 =/= B(0, 5 bits))
+    val rj1 = second(9 downto 5)
+    val rkd1 = Mux(isConditionalBru(second) || isStore(second), second(4 downto 0), second(14 downto 10))
+    val needRj1 = needRj(second) | isConditionalBru(second) | isJirl(second)
+    val needRkd1 = needRk(second) | isConditionalBru(second) | isStore(second)
+    val resourcePair =
+      (isSimpleAlu(first) && (isSimpleAlu(second) | isMul(second) | isDiv(second) | isBru(second) | isAgu(second))) |
+      (isMul(first) && (isSimpleAlu(second) | isDiv(second) | isBru(second) | isAgu(second))) |
+      (isDiv(first) && (isSimpleAlu(second) | isMul(second) | isBru(second) | isAgu(second))) |
+      (isBru(first) && (isSimpleAlu(second) | isMul(second) | isDiv(second) | isAgu(second))) |
+      (isAgu(first) && (isSimpleAlu(second) | isMul(second) | isDiv(second)))
+
+    secondValid && resourcePair &&
+      !(dest0Valid && needRj1 && (rj1 === dest0)) &&
+      !(dest0Valid && needRkd1 && (rkd1 === dest0)) &&
+      !(dest0Valid && dest1Valid && (dest1 === dest0))
+  }
+
+  val currentPairValid = staticPairValid(if_inst, if_inst_next, if_inst_next_valid)
+  val nextPairValid = staticPairValid(if_inst_next, if_inst_next2, if_inst_next2_valid)
+  val crossLinePair = if_pc(3 downto 2).andR
+  val if_static_pair_valid = currentPairValid && !(crossLinePair && nextPairValid)
 
   // uncache / addr-trans mode judgement
   val da_mode = io.input.csr_da && !io.input.csr_pg
@@ -476,10 +501,13 @@ case class IfStage() extends Component {
   when((if_ready_go && io.input.id_allowin) || flush_sign) {
     inst_buff_enable := False
     inst_rd_next_buff_valid := False
+    inst_rd_next2_buff_valid := False
   } .elsewhen(io.input.inst_data_ok && !io.input.id_allowin) {
     inst_rd_buff             := io.input.inst_rdata
     inst_rd_next_buff        := io.input.inst_rdata_next
     inst_rd_next_buff_valid  := io.input.inst_rdata_next_valid
+    inst_rd_next2_buff       := io.input.inst_rdata_next2
+    inst_rd_next2_buff_valid := io.input.inst_rdata_next2_valid
     inst_buff_enable         := True
   }
 

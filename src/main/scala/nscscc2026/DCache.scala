@@ -16,6 +16,7 @@ case class DCache() extends Component {
       val index = in Bits (CacheConfig.IndexWidth bits)
       val tag = in Bits (CacheConfig.TagWidth bits)
       val offset = in Bits (4 bits)
+      val vaddr = in Bits (32 bits)
       val wstrb = in Bits (4 bits)
       val wdata = in Bits (32 bits)
       val uncache_en = in Bool ()
@@ -25,6 +26,7 @@ case class DCache() extends Component {
       val preld_en = in Bool ()
       val tlb_excp_cancel_req = in Bool ()
       val sc_cancel_req = in Bool ()
+      val icache_unbusy = in Bool ()
       val rd_rdy = in Bool ()
       val ret_valid = in Bool ()
       val ret_last = in Bool ()
@@ -40,6 +42,7 @@ case class DCache() extends Component {
       val rd_req = out Bool ()
       val rd_type = out Bits (3 bits)
       val rd_addr = out Bits (32 bits)
+      val rd_preld = out Bool ()
       val wr_req = out Bool ()
       val wr_type = out Bits (3 bits)
       val wr_addr = out Bits (32 bits)
@@ -67,6 +70,13 @@ case class DCache() extends Component {
   val miss_buffer_replace_way = Reg(Bits(CacheConfig.Ways bits)) init (0)
   val miss_buffer_ret_num     = Reg(Bits(2 bits)) // no reset in verilog
   val ret_num_add_one         = Bits(2 bits)
+
+  val prefetch_refill_data  = Vec.fill(CacheConfig.Banks)(Reg(Bits(32 bits)) init (0))
+  val prefetch_refill_valid = Reg(Bits(CacheConfig.Banks bits)) init (0)
+  val prefetch_outstanding  = Reg(Bool()) init (False)
+  val prefetch_merge_pending = Reg(Bool()) init (False)
+  val prefetch_merge_offset  = Reg(Bits(2 bits)) init (0)
+  val prefetch_line_vaddr    = Reg(Bits(30 bits)) init (0)
 
   // SRRIP replacement state: one 2-bit re-reference prediction value per line.
   val way_rrpv = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Sets)(Reg(UInt(2 bits)) init 0))
@@ -165,7 +175,24 @@ case class DCache() extends Component {
   val addr_ok = Bool()
   val rd_req  = Bool()
 
+  val prefetch_refill_active    = Bool()
+  val prefetch_merge_req        = Bool()
+  val prefetch_merge_addr_ok    = Bool()
+  val prefetch_merge_ret_hit    = Bool()
+  val prefetch_merge_data_ready = Bool()
+  val prefetch_merge_data_ok    = Bool()
+  val prefetch_merge_rdata      = Bits(32 bits)
+
   val cancel_req = io.input.tlb_excp_cancel_req || io.input.sc_cancel_req
+  val prefetch_last_beat = miss_buffer_ret_num === B(3, 2 bits)
+  // Any demand access that cannot be served by the stream buffer invalidates it.
+  // Only tear down an ARMED idle buffer: while the preld itself is still being
+  // processed (blocking), a trailing request must wait, not kill the fill.
+  val prefetch_cancel_req = prefetch_outstanding && main_state_is_idle &&
+      ((io.input.valid && !io.input.preld_en && !prefetch_merge_req) || io.input.dcacop_op_en)
+  val prefetch_word_done = prefetch_outstanding && request_buffer_preld && !request_buffer_uncache_en &&
+      io.input.ret_valid && io.input.ret_last
+  val prefetch_line_done = prefetch_word_done && prefetch_last_beat && !prefetch_cancel_req
 
   // state machine
   // main loop
@@ -202,11 +229,14 @@ case class DCache() extends Component {
         request_buffer_dcacop        := io.input.dcacop_op_en
       } elsewhen (cancel_req) {
         main_state := main_idle
+      } elsewhen (request_buffer_preld && request_uncache_en) {
+        main_state := main_idle // preld to an uncached region is an architectural nop
       } elsewhen (!cache_hit) {
         // uncache wr --> wr_req 1
         // uncache rd, cacop(code==0) --> wr_req 0
         // cacop(code==1, 2), cache st, cache ld --> wr_req (dirty && valid)
-        when(uncache_wr || ((replace_d && replace_v) && (!request_uncache_en || cacop_op_mode2_hit_wr) && !cacop_op_mode0)) {
+        // preld installs nothing, so it never evicts (no writeback needed)
+        when((uncache_wr || ((replace_d && replace_v) && (!request_uncache_en || cacop_op_mode2_hit_wr) && !cacop_op_mode0)) && !request_buffer_preld) {
           main_state := main_miss
         } otherwise {
           main_state := main_replace
@@ -228,9 +258,13 @@ case class DCache() extends Component {
       }
     }
     is(main_replace) {
-      when(io.input.rd_rdy) {
+      when(prefetch_cancel_req) {
+        main_state := main_idle
+      } elsewhen (io.input.rd_rdy && (!request_buffer_preld || rd_req)) {
         main_state          := main_refill
-        miss_buffer_ret_num := B"2'b00" // when get ret data, it will be sent to cpu directly.
+        // preld fetches only its own word into the stream buffer; start at that word.
+        miss_buffer_ret_num := Mux(request_buffer_preld,
+          request_buffer_offset(3 downto 2), B"2'b00") // when get ret data, it will be sent to cpu directly.
       }
       wr_req := False
     }
@@ -281,7 +315,9 @@ case class DCache() extends Component {
   req_or_inst_valid := io.input.valid || io.input.dcacop_op_en || io.input.preld_en
 
   // state change condition, write hit cache block write do not conflict with lookup read and cacop
-  main_idle2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en))
+  // A load served by the prefetch stream buffer must not also enter the FSM.
+  main_idle2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
+      !prefetch_merge_addr_ok
 
   io.output.dcache_empty := main_state_is_idle
   // addr_ok logic
@@ -300,9 +336,18 @@ case class DCache() extends Component {
 
   main_lookup2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
       !(request_buffer_op && !io.input.op && ((request_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
-      cache_hit
+      cache_hit && !prefetch_merge_addr_ok
 
-  addr_ok    := (main_state_is_idle && main_idle2lookup) || (main_state_is_lookup && main_lookup2lookup) // request can be get
+  prefetch_refill_active := main_state_is_refill && prefetch_outstanding
+  // Stream-buffer preld holds a single word: merge only a load to that exact word.
+  prefetch_merge_req := io.input.valid && !io.input.op && !io.input.preld_en &&
+      !io.input.dcacop_op_en && !cancel_req &&
+      (io.input.vaddr(31 downto 2) === prefetch_line_vaddr)
+  prefetch_merge_addr_ok := prefetch_outstanding && !prefetch_merge_pending && prefetch_merge_req &&
+      main_state_is_idle
+
+  addr_ok    := (main_state_is_idle && main_idle2lookup) ||
+      (main_state_is_lookup && main_lookup2lookup) || prefetch_merge_addr_ok // request can be get
   io.output.addr_ok := addr_ok
 
   // data select
@@ -354,7 +399,8 @@ case class DCache() extends Component {
     } elsewhen (srrip_age_en) {
       way_rrpv(i)(request_buffer_index.asUInt) := current_rrpv(i) + srrip_age_delta
     } elsewhen (main_state_is_refill && io.input.ret_valid && io.input.ret_last &&
-        !(request_buffer_uncache_en || request_buffer_dcacop) && miss_buffer_replace_way(i)) {
+        !(request_buffer_uncache_en || request_buffer_dcacop) &&
+        !request_buffer_preld && miss_buffer_replace_way(i)) {
       way_rrpv(i)(request_buffer_index.asUInt) := U(2, 2 bits)
     }
   }
@@ -390,22 +436,61 @@ case class DCache() extends Component {
 
   uncache_wr_type := request_buffer_size
 
-  rd_req    := main_state_is_replace && !(uncache_wr_buffer || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2)
+  // EXE holds preld until this fill completes, so instruction fetch can safely
+  // keep priority while the downstream pipeline is blocked.
+  rd_req    := main_state_is_replace &&
+      !(uncache_wr_buffer || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2)
   io.output.rd_req := rd_req
 
-  io.output.rd_type := Mux(request_buffer_uncache_en, request_buffer_size, B"3'b100")
+  io.output.rd_type := Mux(request_buffer_uncache_en, request_buffer_size,
+    Mux(request_buffer_preld, B"3'b010", B"3'b100"))
   io.output.rd_addr := Mux(request_buffer_uncache_en,
     request_buffer_tag ## request_buffer_index ## request_buffer_offset,
-    request_buffer_tag ## request_buffer_index ## B"4'b0000")
+    Mux(request_buffer_preld,
+      request_buffer_tag ## request_buffer_index ## request_buffer_offset(3 downto 2) ## B"2'b00",
+      request_buffer_tag ## request_buffer_index ## B"4'b0000"))
+  io.output.rd_preld := request_buffer_preld && rd_req
 
   /*===================================main state refill======================================*/
 
   // write process will not block pipeline
   // preld ins will not block pipeline      ps:preld is not real mem inst, this operation is controled in pipeline
-  io.output.data_ok := ((main_state_is_lookup && (cache_hit || request_buffer_op || cancel_req)) ||
+  prefetch_merge_ret_hit := prefetch_refill_active && io.input.ret_valid &&
+      (miss_buffer_ret_num === prefetch_merge_offset)
+  prefetch_merge_data_ready := prefetch_refill_valid(prefetch_merge_offset.asUInt) || prefetch_merge_ret_hit
+  prefetch_merge_data_ok := prefetch_merge_pending && prefetch_merge_data_ready && !cancel_req
+  prefetch_merge_rdata := Mux(prefetch_merge_ret_hit, io.input.ret_data,
+    prefetch_refill_data(prefetch_merge_offset.asUInt))
+
+  io.output.data_ok := (((main_state_is_lookup && (cache_hit || request_buffer_op || cancel_req)) ||
       (main_state_is_refill && (!request_buffer_op && (io.input.ret_valid && ((miss_buffer_ret_num === request_buffer_offset(3 downto 2)) || request_buffer_uncache_en))))) &&
-      !(request_buffer_preld || request_buffer_dcacop) // when rd_req is not set, set data_ok directly.
+      !(request_buffer_preld || request_buffer_dcacop)) || prefetch_merge_data_ok // when rd_req is not set, set data_ok directly.
   // rdata connect with ret_data directly. maintain one clock only
+
+  when(addr_ok && io.input.preld_en) {
+    prefetch_refill_valid := B(0, CacheConfig.Banks bits)
+    prefetch_line_vaddr    := io.input.vaddr(31 downto 2)
+  } elsewhen (prefetch_refill_active && !prefetch_cancel_req && io.input.ret_valid) {
+    prefetch_refill_data(miss_buffer_ret_num.asUInt) := io.input.ret_data
+    prefetch_refill_valid(miss_buffer_ret_num.asUInt) := True
+  }
+
+  when(cancel_req || prefetch_cancel_req) {
+    prefetch_outstanding := False
+  } elsewhen (main_state_is_lookup && request_buffer_preld && !cache_hit && !request_uncache_en) {
+    prefetch_outstanding := True
+  } elsewhen (prefetch_merge_data_ok) {
+    prefetch_outstanding := False // single-serve: disarm once the buffered word is consumed
+  }
+
+  when(cancel_req) {
+    prefetch_merge_pending := False
+  } elsewhen (prefetch_merge_data_ok) {
+    prefetch_merge_pending := False
+  } elsewhen (prefetch_merge_addr_ok) {
+    prefetch_merge_pending := True
+    prefetch_merge_offset  := io.input.offset(3 downto 2)
+  }
 
   write_in := Mux(request_buffer_wstrb(3), request_buffer_wdata(31 downto 24), io.input.ret_data(31 downto 24)) ##
       Mux(request_buffer_wstrb(2), request_buffer_wdata(23 downto 16), io.input.ret_data(23 downto 16)) ##
@@ -414,7 +499,7 @@ case class DCache() extends Component {
 
   refill_data := Mux(request_buffer_op && (request_buffer_offset(3 downto 2) === miss_buffer_ret_num), write_in, io.input.ret_data)
 
-  way_wr_en := miss_buffer_replace_way & Mux(io.input.ret_valid,
+  way_wr_en := miss_buffer_replace_way & Mux(io.input.ret_valid && !request_buffer_preld,
     B((BigInt(1) << CacheConfig.Ways) - 1, CacheConfig.Ways bits), B(0, CacheConfig.Ways bits))
 
   io.output.cache_miss := main_state_is_refill && io.input.ret_last && !(request_buffer_uncache_en || request_buffer_dcacop || request_buffer_preld)
@@ -431,7 +516,9 @@ case class DCache() extends Component {
   /*==========================================================================================*/
 
   // refill or write state update dirty reg
-  when(main_state_is_refill && ((io.input.ret_valid && io.input.ret_last) || !rd_req_buffer) && (!(request_buffer_uncache_en || cacop_op_mode0))) {
+  when(main_state_is_refill && ((io.input.ret_valid && io.input.ret_last &&
+      !request_buffer_preld) || !rd_req_buffer) &&
+      (!(request_buffer_uncache_en || cacop_op_mode0))) {
     for (i <- 0 until CacheConfig.Ways) {
       when(miss_buffer_replace_way(i)) {
         way_d_reg(request_buffer_index.asUInt)(i) := request_buffer_op
@@ -449,8 +536,9 @@ case class DCache() extends Component {
   cacop_op_mode2_hit_wr := cacop_op_mode2 && way_hit.orR
 
   // output
-  io.output.rdata := Mux(main_state_is_lookup, load_res, B(0, 32 bits)) |
-      Mux(main_state_is_refill, io.input.ret_data, B(0, 32 bits))
+  io.output.rdata := Mux(prefetch_merge_data_ok, prefetch_merge_rdata,
+    Mux(main_state_is_lookup, load_res, B(0, 32 bits)) |
+      Mux(main_state_is_refill, io.input.ret_data, B(0, 32 bits)))
 
   for (i <- 0 until CacheConfig.Ways; j <- 0 until CacheConfig.Banks) {
     /*===============================bank addra logic==============================*/
@@ -489,7 +577,8 @@ case class DCache() extends Component {
     /*===============================tagv wea logic=================================*/
 
     way_tagv_wea(i) := miss_buffer_replace_way(i) && main_state_is_refill &&
-        ((io.input.ret_valid && io.input.ret_last) || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2_hit_wr_buffer) // write at least 4B
+        ((io.input.ret_valid && io.input.ret_last && !request_buffer_preld) ||
+          cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2_hit_wr_buffer) // write at least 4B
 
     /*===============================tagv dina logic=================================*/
 

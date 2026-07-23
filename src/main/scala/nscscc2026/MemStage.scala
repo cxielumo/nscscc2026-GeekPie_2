@@ -60,7 +60,17 @@ case class MemStage() extends Component {
       val mem_slot1_mul_op = in Bits(4 bits)
       val mem_slot1_inst = in Bits(32 bits)
       val mem_slot1_pc = in Bits(32 bits)
-      val mem_slot1_older = in Bool()
+      val mem_slot1_mem_sign_exted = in Bool()
+      val mem_slot1_mem_size = in Bits(2 bits)
+      val mem_slot1_load_op = in Bool()
+      val mem_slot1_store_op = in Bool()
+      val mem_slot1_st_data = in Bits(32 bits)
+      val mem_slot1_ld_vaddr = in Bits(32 bits)
+      val mem_slot1_inst_ld_en = in Bits(8 bits)
+      val mem_slot1_inst_st_en = in Bits(8 bits)
+      val mem_slot1_error_va = in Bits(32 bits)
+      val mem_slot1_excp = in Bool()
+      val mem_slot1_excp_num = in Bits(10 bits)
       val div_result = in Bits(32 bits)
       val mod_result = in Bits(32 bits)
       val mul_result = in Bits(64 bits)
@@ -144,7 +154,16 @@ case class MemStage() extends Component {
       val wb_slot1_result = out Bits(32 bits)
       val wb_slot1_inst = out Bits(32 bits)
       val wb_slot1_pc = out Bits(32 bits)
-      val wb_slot1_older = out Bool()
+      val wb_slot1_excp = out Bool()
+      val wb_slot1_excp_num = out Bits(16 bits)
+      val wb_slot1_error_va = out Bits(32 bits)
+      val wb_slot1_access_mem = out Bool()
+      val wb_slot1_inst_ld_en = out Bits(8 bits)
+      val wb_slot1_inst_st_en = out Bits(8 bits)
+      val wb_slot1_st_data = out Bits(32 bits)
+      val wb_slot1_ld_vaddr = out Bits(32 bits)
+      val wb_slot1_ld_paddr = out Bits(32 bits)
+      val wb_slot1_data_uc = out Bool()
       val mem_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem_slot1_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem_to_id_valid = out Bool()
@@ -218,19 +237,37 @@ case class MemStage() extends Component {
   val mem_slot1_mul_op = exe_to_mem_reg.io.output.mem_slot1_mul_op
   val mem_slot1_inst = exe_to_mem_reg.io.output.mem_slot1_inst
   val mem_slot1_pc = exe_to_mem_reg.io.output.mem_slot1_pc
-  val mem_slot1_older = exe_to_mem_reg.io.output.mem_slot1_older
+  val mem_slot1_mem_sign_exted = exe_to_mem_reg.io.output.mem_slot1_mem_sign_exted
+  val mem_slot1_mem_size = exe_to_mem_reg.io.output.mem_slot1_mem_size
+  val mem_slot1_load_op = exe_to_mem_reg.io.output.mem_slot1_load_op
+  val mem_slot1_store_op = exe_to_mem_reg.io.output.mem_slot1_store_op
+  val mem_slot1_st_data = exe_to_mem_reg.io.output.mem_slot1_st_data
+  val mem_slot1_ld_vaddr = exe_to_mem_reg.io.output.mem_slot1_ld_vaddr
+  val mem_slot1_inst_ld_en = exe_to_mem_reg.io.output.mem_slot1_inst_ld_en
+  val mem_slot1_inst_st_en = exe_to_mem_reg.io.output.mem_slot1_inst_st_en
+  val mem_slot1_error_va = exe_to_mem_reg.io.output.mem_slot1_error_va
+  val mem_slot1_excp = exe_to_mem_reg.io.output.mem_slot1_excp
+  val mem_slot1_excp_num = exe_to_mem_reg.io.output.mem_slot1_excp_num
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
   val tmp_data_index   = Reg(Bits(CacheConfig.IndexWidth bits))
   val tmp_data_offset  = Reg(Bits(4 bits))
 
   // ---------------------------------------------------------- combinational
-  val access_mem = mem_store_op || mem_load_op
+  val lane0_access_mem = mem_store_op || mem_load_op
+  val lane1_access_mem = mem_slot1_valid && (mem_slot1_store_op || mem_slot1_load_op)
+  val access_mem = lane0_access_mem || lane1_access_mem
+  val mem_owner_lane1 = lane1_access_mem
+  val active_load_op = Mux(mem_owner_lane1, mem_slot1_load_op, mem_load_op)
+  val active_store_op = Mux(mem_owner_lane1, mem_slot1_store_op, mem_store_op)
+  val active_mem_size = Mux(mem_owner_lane1, mem_slot1_mem_size, mem_mem_size)
+  val active_mem_sign_exted = Mux(mem_owner_lane1, mem_slot1_mem_sign_exted, mem_mem_sign_exted)
+  val active_error_va = Mux(mem_owner_lane1, mem_slot1_error_va, mem_error_va)
   val flush_sign = io.input.excp_flush || io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush
 
   val mem_rdata = Mux(data_buff_enable, data_rd_buff, io.input.data_rdata)
 
-  val sram_addr_low2bit = mem_exe_result(1) ## mem_exe_result(0)
+  val sram_addr_low2bit = active_error_va(1) ## active_error_va(0)
   val low2u             = sram_addr_low2bit.asUInt
 
   val mem_byteLoaded = Mux(low2u === 0, mem_rdata(7 downto 0), B(0, 8 bits)) |
@@ -247,14 +284,14 @@ case class MemStage() extends Component {
   val halfZext = B(0, 16 bits) ## mem_halfLoaded
 
   val mem_result =
-    Mux(mem_mem_size(0) &&  mem_mem_sign_exted, byteSext, B(0, 32 bits)) |
-        Mux(mem_mem_size(0) && !mem_mem_sign_exted, byteZext, B(0, 32 bits)) |
-        Mux(mem_mem_size(1) &&  mem_mem_sign_exted, halfSext, B(0, 32 bits)) |
-        Mux(mem_mem_size(1) && !mem_mem_sign_exted, halfZext, B(0, 32 bits)) |
-        Mux(mem_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
+    Mux(active_mem_size(0) &&  active_mem_sign_exted, byteSext, B(0, 32 bits)) |
+        Mux(active_mem_size(0) && !active_mem_sign_exted, byteZext, B(0, 32 bits)) |
+        Mux(active_mem_size(1) &&  active_mem_sign_exted, halfSext, B(0, 32 bits)) |
+        Mux(active_mem_size(1) && !active_mem_sign_exted, halfZext, B(0, 32 bits)) |
+        Mux(active_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
 
   // sc_cancel_req is used by mem_final_result; declare paddr / sc first
-  val paddr      = io.input.data_tlb_ppn ## mem_error_va(11 downto 0)      // 32 bits
+  val paddr      = io.input.data_tlb_ppn ## active_error_va(11 downto 0)      // 32 bits
   val sc_addr_eq = io.input.lladdr === paddr(31 downto 4)
 
   // addr trans mode
@@ -263,9 +300,9 @@ case class MemStage() extends Component {
 
   // dmw enables
   val dmw0_en = ((io.input.csr_dmw0(PLV0) && io.input.csr_plv === B(0, 2 bits)) || (io.input.csr_dmw0(PLV3) && io.input.csr_plv === B(3, 2 bits))) &&
-      (mem_error_va(31 downto 29) === io.input.csr_dmw0(31 downto 29)) && pg_mode
+      (active_error_va(31 downto 29) === io.input.csr_dmw0(31 downto 29)) && pg_mode
   val dmw1_en = ((io.input.csr_dmw1(PLV0) && io.input.csr_plv === B(0, 2 bits)) || (io.input.csr_dmw1(PLV3) && io.input.csr_plv === B(3, 2 bits))) &&
-      (mem_error_va(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pg_mode
+      (active_error_va(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pg_mode
 
   val cacop_op         = mem_dest
   val cacop_op_mode    = cacop_op(4 downto 3)
@@ -296,23 +333,36 @@ case class MemStage() extends Component {
 
   // tlb exceptions (declared after data_addr_trans_en/access_mem)
   val excp_tlbr = (access_mem || mem_cacop) && !io.input.data_tlb_found && data_addr_trans_en
-  val excp_pil  = (mem_load_op || mem_cacop) && !io.input.data_tlb_v && data_addr_trans_en
-  val excp_pis  = mem_store_op && !io.input.data_tlb_v && data_addr_trans_en
+  val excp_pil  = (active_load_op || mem_cacop) && !io.input.data_tlb_v && data_addr_trans_en
+  val excp_pis  = active_store_op && !io.input.data_tlb_v && data_addr_trans_en
   val excp_ppi  = access_mem && io.input.data_tlb_v && (io.input.csr_plv.asUInt > io.input.data_tlb_plv.asUInt) && data_addr_trans_en
-  val excp_pme  = mem_store_op && io.input.data_tlb_v && (io.input.csr_plv.asUInt <= io.input.data_tlb_plv.asUInt) && !io.input.data_tlb_d && data_addr_trans_en
+  val excp_pme  = active_store_op && io.input.data_tlb_v && (io.input.csr_plv.asUInt <= io.input.data_tlb_plv.asUInt) && !io.input.data_tlb_d && data_addr_trans_en
 
-  val excp     = excp_tlbr || excp_pil || excp_pis || excp_ppi || excp_pme || mem_excp
-  val excp_num = excp_pil ## excp_pis ## excp_ppi ## excp_pme ## excp_tlbr ## False ## mem_excp_num  // 16 bits
+  val active_tlb_excp = excp_tlbr || excp_pil || excp_pis || excp_ppi || excp_pme
+  val lane0_tlb_excp = active_tlb_excp && !mem_owner_lane1
+  val lane1_tlb_excp = active_tlb_excp && mem_owner_lane1
+  val excp     = lane0_tlb_excp || mem_excp
+  val excp_num = (excp_pil && !mem_owner_lane1) ##
+                 (excp_pis && !mem_owner_lane1) ##
+                 (excp_ppi && !mem_owner_lane1) ##
+                 (excp_pme && !mem_owner_lane1) ##
+                 (excp_tlbr && !mem_owner_lane1) ## False ## mem_excp_num
+  val lane1_excp = mem_slot1_excp || lane1_tlb_excp
+  val lane1_excp_num = (excp_pil && mem_owner_lane1) ##
+                       (excp_pis && mem_owner_lane1) ##
+                       (excp_ppi && mem_owner_lane1) ##
+                       (excp_pme && mem_owner_lane1) ##
+                       (excp_tlbr && mem_owner_lane1) ## False ## mem_slot1_excp_num
 
   val tlb_excp_cancel_req = excp_tlbr || excp_pil || excp_pis || excp_ppi || excp_pme
 
   // ready/allow
-  val mem_ready_go    = (io.input.data_data_ok || data_buff_enable) || !access_mem || excp || sc_cancel_req
+  val mem_ready_go    = (io.input.data_data_ok || data_buff_enable) || !access_mem || excp || lane1_excp || sc_cancel_req
   val mem_allowin     = !mem_valid || mem_ready_go && io.input.wb_allowin
   val mem_to_wb_valid = mem_valid && mem_ready_go
   val dep_need_stall = mem_load_op && !mem_to_wb_valid
 
-  val mem_flush = (excp | mem_ertn | (mem_csr_we | (mem_ll_w | mem_sc_w) & !excp) | mem_refetch | mem_idle) & mem_valid
+  val mem_flush = (excp | lane1_excp | mem_ertn | (mem_csr_we | (mem_ll_w | mem_sc_w) & !excp) | mem_refetch | mem_idle) & mem_valid
 
   val mem_wr_tlbehi = mem_csr_we && (mem_csr_idx === B"14'h11") && mem_valid
 
@@ -329,13 +379,13 @@ case class MemStage() extends Component {
   io.output.wb_cnt_inst        := mem_cnt_inst
   io.output.wb_timer_64        := mem_timer_64
   io.output.wb_inst            := mem_inst
-  io.output.wb_data_uc         := data_uncache_en
+  io.output.wb_data_uc         := data_uncache_en && lane0_access_mem
   io.output.wb_paddr           := paddr
   io.output.wb_idle            := mem_idle
   io.output.wb_br_pre_error    := mem_br_pre_error
   io.output.wb_br_pre          := mem_br_pre
   io.output.wb_dcache_miss     := io.input.dcache_miss
-  io.output.wb_access_mem      := access_mem
+  io.output.wb_access_mem      := lane0_access_mem
   io.output.wb_icache_miss     := mem_icache_miss
   io.output.wb_br_inst         := mem_br_inst
   io.output.wb_icacop_op_en    := mem_icacop_op_en
@@ -370,22 +420,33 @@ case class MemStage() extends Component {
       mem_final_result    // 31:0
 
   val mem_slot1_final_result =
-    Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
+    Mux(mem_slot1_load_op, mem_result, B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
         Mux(mem_slot1_mul_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
         Mux(mem_slot1_mul_op(2), io.input.div_result, B(0, 32 bits)) |
         Mux(mem_slot1_mul_op(3), io.input.mod_result, B(0, 32 bits)) |
-        Mux(!mem_slot1_mul_op.orR, mem_slot1_result, B(0, 32 bits))
+        Mux(!mem_slot1_mul_op.orR && !mem_slot1_load_op, mem_slot1_result, B(0, 32 bits))
 
   val mem_slot1_dest_zero = mem_slot1_dest === B"5'b00000"
-  val mem_slot1_forward_enable = mem_slot1_gr_we && !mem_slot1_dest_zero && mem_slot1_valid && mem_valid
-  io.output.mem_slot1_to_id_forward_bus := False ## mem_slot1_forward_enable ## mem_slot1_dest ## mem_slot1_final_result
+  val mem_slot1_forward_enable = mem_slot1_gr_we && !mem_slot1_dest_zero && mem_slot1_valid && mem_valid && !lane1_excp
+  val mem_slot1_dep_need_stall = mem_slot1_load_op && !mem_to_wb_valid
+  io.output.mem_slot1_to_id_forward_bus := mem_slot1_dep_need_stall ## mem_slot1_forward_enable ## mem_slot1_dest ## mem_slot1_final_result
   io.output.wb_slot1_valid  := mem_slot1_valid
   io.output.wb_slot1_gr_we  := mem_slot1_gr_we
   io.output.wb_slot1_dest   := mem_slot1_dest
   io.output.wb_slot1_result := mem_slot1_final_result
   io.output.wb_slot1_inst   := mem_slot1_inst
   io.output.wb_slot1_pc     := mem_slot1_pc
-  io.output.wb_slot1_older  := mem_slot1_older
+  io.output.wb_slot1_excp := lane1_excp
+  io.output.wb_slot1_excp_num := lane1_excp_num
+  io.output.wb_slot1_error_va := mem_slot1_error_va
+  io.output.wb_slot1_access_mem := lane1_access_mem
+  io.output.wb_slot1_inst_ld_en := mem_slot1_inst_ld_en
+  io.output.wb_slot1_inst_st_en := mem_slot1_inst_st_en
+  io.output.wb_slot1_st_data := mem_slot1_st_data
+  io.output.wb_slot1_ld_vaddr := mem_slot1_ld_vaddr
+  io.output.wb_slot1_ld_paddr := mem_ld_paddr
+  io.output.wb_slot1_data_uc := data_uncache_en && lane1_access_mem
 
   // -------------------------------------------------------------- registers
   exe_to_mem_reg.io.input.flush            := flush_sign
@@ -441,7 +502,17 @@ case class MemStage() extends Component {
   exe_to_mem_reg.io.input.mem_slot1_mul_op := io.input.mem_slot1_mul_op
   exe_to_mem_reg.io.input.mem_slot1_inst := io.input.mem_slot1_inst
   exe_to_mem_reg.io.input.mem_slot1_pc := io.input.mem_slot1_pc
-  exe_to_mem_reg.io.input.mem_slot1_older := io.input.mem_slot1_older
+  exe_to_mem_reg.io.input.mem_slot1_mem_sign_exted := io.input.mem_slot1_mem_sign_exted
+  exe_to_mem_reg.io.input.mem_slot1_mem_size := io.input.mem_slot1_mem_size
+  exe_to_mem_reg.io.input.mem_slot1_load_op := io.input.mem_slot1_load_op
+  exe_to_mem_reg.io.input.mem_slot1_store_op := io.input.mem_slot1_store_op
+  exe_to_mem_reg.io.input.mem_slot1_st_data := io.input.mem_slot1_st_data
+  exe_to_mem_reg.io.input.mem_slot1_ld_vaddr := io.input.mem_slot1_ld_vaddr
+  exe_to_mem_reg.io.input.mem_slot1_inst_ld_en := io.input.mem_slot1_inst_ld_en
+  exe_to_mem_reg.io.input.mem_slot1_inst_st_en := io.input.mem_slot1_inst_st_en
+  exe_to_mem_reg.io.input.mem_slot1_error_va := io.input.mem_slot1_error_va
+  exe_to_mem_reg.io.input.mem_slot1_excp := io.input.mem_slot1_excp
+  exe_to_mem_reg.io.input.mem_slot1_excp_num := io.input.mem_slot1_excp_num
 
   when((mem_ready_go && io.input.wb_allowin) || flush_sign) {
     data_rd_buff     := B(0, 32 bits)
@@ -469,4 +540,3 @@ case class MemStage() extends Component {
   io.output.dmw1_en             := dmw1_en
   io.output.cacop_op_mode_di    := cacop_op_mode_di
 }
-

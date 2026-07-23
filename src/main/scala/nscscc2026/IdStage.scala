@@ -116,17 +116,35 @@ case class IdStage() extends Component {
       val exe_rj_value = out Bits (32 bits)
       val exe_rkd_value = out Bits (32 bits)
       val exe_pc = out Bits (32 bits)
+      val exe_issue_slot = out Bits (CpuDefs.ISSUE_SLOT_WD bits)
       val id_slot1_issue_valid = out Bool ()
+      val id_slot1_issue_slot = out Bits (CpuDefs.ISSUE_SLOT_WD bits)
       val id_slot1_alu_op = out Bits (14 bits)
       val id_slot1_src1 = out Bits (32 bits)
       val id_slot1_src2 = out Bits (32 bits)
+      val id_slot1_imm = out Bits (32 bits)
+      val id_slot1_rj_value = out Bits (32 bits)
+      val id_slot1_rkd_value = out Bits (32 bits)
       val id_slot1_mul_op = out Bits (4 bits)
       val id_slot1_mul_sign = out Bool ()
       val id_slot1_gr_we = out Bool ()
       val id_slot1_dest = out Bits (5 bits)
       val id_slot1_inst = out Bits (32 bits)
       val id_slot1_pc = out Bits (32 bits)
-      val id_slot1_older = out Bool ()
+      val id_slot1_btb_target = out Bits (32 bits)
+      val id_slot1_btb_index = out Bits (CpuDefs.BTB_INDEX_WD bits)
+      val id_slot1_btb_taken = out Bool ()
+      val id_slot1_btb_en = out Bool ()
+      val id_slot1_bru_op = out Bits (CpuDefs.BRU_OP_WD bits)
+      val id_slot1_mem_sign_exted = out Bool ()
+      val id_slot1_mem_size = out Bits (2 bits)
+      val id_slot1_load_op = out Bool ()
+      val id_slot1_store_op = out Bool ()
+      val id_slot1_src1_is_pc = out Bool ()
+      val id_slot1_src2_is_imm = out Bool ()
+      val id_slot1_src2_is_4 = out Bool ()
+      val id_slot1_inst_ld_en = out Bits (8 bits)
+      val id_slot1_inst_st_en = out Bits (8 bits)
       val id_dual_issue_block = out Bits (8 bits)
       val br_bus = out Bits (CpuDefs.BR_BUS_WD bits)
       val rd_csr_addr = out Bits (14 bits)
@@ -322,6 +340,14 @@ case class IdStage() extends Component {
   val id1_inst_andi      = id1_op_31_26_d(0x00) & id1_op_25_22_d(0xd)
   val id1_inst_ori       = id1_op_31_26_d(0x00) & id1_op_25_22_d(0xe)
   val id1_inst_xori      = id1_op_31_26_d(0x00) & id1_op_25_22_d(0xf)
+  val id1_inst_ld_b      = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x0)
+  val id1_inst_ld_h      = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x1)
+  val id1_inst_ld_w      = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x2)
+  val id1_inst_st_b      = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x4)
+  val id1_inst_st_h      = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x5)
+  val id1_inst_st_w      = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x6)
+  val id1_inst_ld_bu     = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x8)
+  val id1_inst_ld_hu     = id1_op_31_26_d(0x0a) & id1_op_25_22_d(0x9)
   val id1_inst_lu12i_w   = id1_op_31_26_d(0x05) & !id1_inst(25)
   val id1_inst_pcaddi    = id1_op_31_26_d(0x06) & !id1_inst(25)
   val id1_inst_pcaddu12i = id1_op_31_26_d(0x07) & !id1_inst(25)
@@ -375,7 +401,10 @@ case class IdStage() extends Component {
                              id1_inst_bgeu |
                              id1_inst_jirl
   val id1_br_inst = id1_br_need_reg_data | id1_inst_bl | id1_inst_b
-  val id1_can_use_slot0 = id1_simple_alu | id1_br_inst
+  val id1_load_op = id1_inst_ld_b | id1_inst_ld_h | id1_inst_ld_w | id1_inst_ld_bu | id1_inst_ld_hu
+  val id1_store_op = id1_inst_st_b | id1_inst_st_h | id1_inst_st_w
+  val id1_mem_op = id1_load_op | id1_store_op
+  val id1_can_use_slot0 = id1_simple_alu | id1_br_inst | id1_mem_op
   val id1_can_use_slot1 = id1_simple_alu | id1_mul | id1_div
 
   val id1_need_rj = id1_inst_add_w |
@@ -405,7 +434,8 @@ case class IdStage() extends Component {
                     id1_inst_slli_w |
                     id1_inst_srli_w |
                     id1_inst_srai_w |
-                    id1_br_need_reg_data
+                    id1_br_need_reg_data |
+                    id1_mem_op
 
   val id1_need_rkd = id1_inst_add_w |
                      id1_inst_sub_w |
@@ -430,14 +460,16 @@ case class IdStage() extends Component {
                      id1_inst_blt |
                      id1_inst_bltu |
                      id1_inst_bge |
-                     id1_inst_bgeu
+                     id1_inst_bgeu |
+                     id1_store_op
 
-  val id1_gr_we = id1_can_use_slot1 | id1_inst_bl | id1_inst_jirl
+  val id1_gr_we = id1_can_use_slot1 | id1_load_op | id1_inst_bl | id1_inst_jirl
   val id1_dest  = Mux(id1_inst_bl, B(1, 5 bits), id1_rd)
 
   val id1_alu_op = Bits(14 bits)
   id1_alu_op(0) := id1_inst_add_w |
                    id1_inst_addi_w |
+                   id1_mem_op |
                    id1_inst_jirl |
                    id1_inst_bl |
                    id1_inst_pcaddi |
@@ -468,7 +500,7 @@ case class IdStage() extends Component {
   val id1_i20 = id1_inst(24 downto 5)
   val id1_i26 = id1_inst(9 downto 0) ## id1_inst(25 downto 10)
   val id1_need_ui5  = id1_inst_slli_w | id1_inst_srli_w | id1_inst_srai_w
-  val id1_need_si12 = id1_inst_addi_w | id1_inst_slti | id1_inst_sltui
+  val id1_need_si12 = id1_inst_addi_w | id1_inst_slti | id1_inst_sltui | id1_mem_op
   val id1_need_ui12 = id1_inst_andi | id1_inst_ori | id1_inst_xori
   val id1_need_si20 = id1_inst_lu12i_w | id1_inst_pcaddu12i
   val id1_need_si20_pc = id1_inst_pcaddi
@@ -492,11 +524,18 @@ case class IdStage() extends Component {
                           id1_inst_blt |
                           id1_inst_bltu |
                           id1_inst_bge |
-                          id1_inst_bgeu
+                          id1_inst_bgeu |
+                          id1_store_op
   val id1_rkd_addr = Mux(id1_src_reg_is_rd, id1_rd, id1_rk)
   val id1_src1_is_pc  = id1_inst_jirl | id1_inst_bl | id1_inst_pcaddi | id1_inst_pcaddu12i
   val id1_src2_is_imm = id1_need_ui5 | id1_need_si12 | id1_need_ui12 | id1_need_si20 | id1_need_si20_pc
   val id1_src2_is_4   = id1_inst_jirl | id1_inst_bl
+  val id1_mem_b_size = id1_inst_ld_b | id1_inst_ld_bu | id1_inst_st_b
+  val id1_mem_h_size = id1_inst_ld_h | id1_inst_ld_hu | id1_inst_st_h
+  val id1_mem_size = id1_mem_h_size ## id1_mem_b_size
+  val id1_mem_sign_exted = id1_inst_ld_b | id1_inst_ld_h
+  val id1_inst_ld_en = B(0, 3 bits) ## id1_inst_ld_w ## id1_inst_ld_hu ## id1_inst_ld_h ## id1_inst_ld_bu ## id1_inst_ld_b
+  val id1_inst_st_en = B(0, 5 bits) ## id1_inst_st_w ## id1_inst_st_h ## id1_inst_st_b
   val id1_br_to_btb = id1_inst_beq |
                       id1_inst_bne |
                       id1_inst_blt |
@@ -1015,10 +1054,12 @@ case class IdStage() extends Component {
   val id_slot1_forward_stall = id_slot1_valid && (id1_can_use_slot1 || id1_can_use_slot0) && (rf3_forward_stall || rf4_forward_stall)
   val slot2_pending_stall = exe2_dep_need_stall && exe2_forward_enable
   val slot2_ds0_div_busy_stall = inst_valid && mul_div_op(3 downto 2).orR && io.input.exe_slot2_busy
+  val slot2_ds1_div_busy_stall = id_slot1_valid && id1_div && io.input.exe_slot2_busy
   val slot2_ds0_waw_stall = slot2_pending_stall && gr_we && (dest =/= B(0, 5 bits)) && (dest === exe2_forward_reg)
   val slot2_ds1_waw_stall = id_slot1_valid && slot2_pending_stall && id1_gr_we && (id1_dest =/= B(0, 5 bits)) && (id1_dest === exe2_forward_reg)
   val id_ready_go    = !(rf2_forward_stall || rf1_forward_stall || id_slot1_forward_stall ||
-                         slot2_ds0_div_busy_stall || slot2_ds0_waw_stall || slot2_ds1_waw_stall ||
+                         slot2_ds0_div_busy_stall || slot2_ds1_div_busy_stall ||
+                         slot2_ds0_waw_stall || slot2_ds1_waw_stall ||
                          tlb_inst_stall || ibar_stall || dbar_stall) || excp
   io.output.id_allowin     := !id_valid || id_ready_go && io.input.exe_allowin
   io.output.id_to_exe_valid := id_valid && id_ready_go && !io.input.br_flush
@@ -1062,52 +1103,94 @@ case class IdStage() extends Component {
                          inst_tlbwr |
                          inst_tlbfill |
                          inst_invtlb
-  val ds0_can_use_slot0 = inst_valid && (simple_alu | br_inst | load_op | store_op) && !ds0_single_issue
-  val ds0_can_use_slot1 = inst_valid && (simple_alu | mul_div_op.orR) && !excp &&
-                          !(io.input.exe_slot2_busy && mul_div_op(3 downto 2).orR)
-  val ds0_ds1_both_simple_alu = simple_alu && id1_simple_alu
-  val ds1_can_use_slot1 = id1_can_use_slot1 &&
-                          !(io.input.exe_slot2_busy && id1_mul_op(3 downto 2).orR)
+  val ds0_issueable = inst_valid && !ds0_single_issue
+  val ds1_issueable = id1_simple_alu || id1_mul || id1_div || id1_br_inst || id1_mem_op
+  val ds0_div_blocked = io.input.exe_slot2_busy && mul_div_op(3 downto 2).orR
+  val ds1_div_blocked = io.input.exe_slot2_busy && id1_mul_op(3 downto 2).orR
   val id1_dep_on_ds0 = id_valid &&
                        gr_we &&
                        (dest =/= B(0, 5 bits)) &&
                        ((id1_need_rj && (id1_rj === dest)) || (id1_need_rkd && (id1_rkd_addr === dest)))
+  val id1_waw_with_ds0 = gr_we && id1_gr_we &&
+                         (dest =/= B(0, 5 bits)) &&
+                         (id1_dest =/= B(0, 5 bits)) &&
+                         (dest === id1_dest)
+
+  val ds0_natural_slot = Bits(CpuDefs.ISSUE_SLOT_WD bits)
+  ds0_natural_slot := B(CpuDefs.ISSUE_SLOT0, CpuDefs.ISSUE_SLOT_WD bits)
+  when(br_inst) {
+    ds0_natural_slot := B(CpuDefs.ISSUE_SLOT3, CpuDefs.ISSUE_SLOT_WD bits)
+  } elsewhen (mul_div_op(2) || mul_div_op(3)) {
+    ds0_natural_slot := B(CpuDefs.ISSUE_SLOT2, CpuDefs.ISSUE_SLOT_WD bits)
+  } elsewhen (mul_div_op(0) || mul_div_op(1)) {
+    ds0_natural_slot := B(CpuDefs.ISSUE_SLOT1, CpuDefs.ISSUE_SLOT_WD bits)
+  }
+
+  val ds1_natural_slot = Bits(CpuDefs.ISSUE_SLOT_WD bits)
+  ds1_natural_slot := B(CpuDefs.ISSUE_SLOT1, CpuDefs.ISSUE_SLOT_WD bits)
+  when(id1_br_inst) {
+    ds1_natural_slot := B(CpuDefs.ISSUE_SLOT3, CpuDefs.ISSUE_SLOT_WD bits)
+  } elsewhen (id1_div) {
+    ds1_natural_slot := B(CpuDefs.ISSUE_SLOT2, CpuDefs.ISSUE_SLOT_WD bits)
+  } elsewhen (id1_mem_op) {
+    ds1_natural_slot := B(CpuDefs.ISSUE_SLOT0, CpuDefs.ISSUE_SLOT_WD bits)
+  }
+
+  val move_ds0_alu_to_slot1 = simple_alu && id1_mem_op
+  val move_ds1_alu_to_slot0 = (mul_div_op(0) || mul_div_op(1)) && id1_simple_alu
+  val lane0_issue_slot = Mux(move_ds0_alu_to_slot1,
+    B(CpuDefs.ISSUE_SLOT1, CpuDefs.ISSUE_SLOT_WD bits), ds0_natural_slot)
+  val lane1_issue_slot = Mux(move_ds1_alu_to_slot0,
+    B(CpuDefs.ISSUE_SLOT0, CpuDefs.ISSUE_SLOT_WD bits), ds1_natural_slot)
+  val assigned_slots_different = lane0_issue_slot =/= lane1_issue_slot
+  val mem_then_branch = (load_op || store_op) && id1_br_inst
   val base_dual_issue_valid = id_valid &&
                               id_slot1_valid &&
                               id_ready_go &&
                               io.input.exe_allowin &&
                               !io.input.br_flush &&
                               !id1_excp &&
-                              !id1_dep_on_ds0
-  val normal_dual_issue = base_dual_issue_valid &&
-                          ds0_can_use_slot0 &&
-                          ds1_can_use_slot1
-  val swap_dual_issue = base_dual_issue_valid &&
-                        !normal_dual_issue &&
-                        ds0_can_use_slot1 &&
-                        id1_can_use_slot0 &&
-                        !ds0_ds1_both_simple_alu
-  val id_slot1_issue_valid = normal_dual_issue || swap_dual_issue
+                              !id1_dep_on_ds0 &&
+                              !id1_waw_with_ds0
+  val id_slot1_issue_valid = base_dual_issue_valid &&
+                             ds0_issueable && ds1_issueable &&
+                             !ds0_div_blocked && !ds1_div_blocked &&
+                             assigned_slots_different &&
+                             !mem_then_branch
   val id1_bad_slot = id1_excp ||
-                     !(normal_dual_issue || swap_dual_issue)
+                     !id_slot1_issue_valid
 
   io.output.id_slot1_issue_valid := id_slot1_issue_valid
-  io.output.id_slot1_alu_op      := Mux(swap_dual_issue, alu_op, id1_alu_op)
-  io.output.id_slot1_src1        := Mux(swap_dual_issue,
-                                        Mux(src1_is_pc, id_pc, rj_value),
-                                        Mux(id1_src1_is_pc, id1_pc, id1_rj_value))
-  io.output.id_slot1_src2        := Mux(swap_dual_issue,
-                                        Mux(src2_is_imm, id_imm, rkd_value),
-                                        Mux(id1_src2_is_imm, id1_imm, id1_rk_value))
-  io.output.id_slot1_mul_op      := Mux(swap_dual_issue, mul_div_op, id1_mul_op)
-  io.output.id_slot1_mul_sign    := Mux(swap_dual_issue, mul_div_sign, id1_mul_sign)
-  io.output.id_slot1_gr_we       := Mux(swap_dual_issue, gr_we, id1_gr_we)
-  io.output.id_slot1_dest        := Mux(swap_dual_issue, dest, id1_dest)
-  io.output.id_slot1_inst        := Mux(swap_dual_issue, id_inst, id1_inst)
-  io.output.id_slot1_pc          := Mux(swap_dual_issue, id_pc, id1_pc)
-  io.output.id_slot1_older       := swap_dual_issue
+  io.output.exe_issue_slot       := lane0_issue_slot
+  io.output.id_slot1_issue_slot  := lane1_issue_slot
+  io.output.id_slot1_alu_op      := id1_alu_op
+  io.output.id_slot1_src1        := Mux(id1_src1_is_pc, id1_pc, id1_rj_value)
+  io.output.id_slot1_src2        := Mux(id1_src2_is_imm, id1_imm, id1_rk_value)
+  io.output.id_slot1_imm         := id1_imm
+  io.output.id_slot1_rj_value    := id1_rj_value
+  io.output.id_slot1_rkd_value   := id1_rk_value
+  io.output.id_slot1_mul_op      := id1_mul_op
+  io.output.id_slot1_mul_sign    := id1_mul_sign
+  io.output.id_slot1_gr_we       := id1_gr_we
+  io.output.id_slot1_dest        := id1_dest
+  io.output.id_slot1_inst        := id1_inst
+  io.output.id_slot1_pc          := id1_pc
+  io.output.id_slot1_btb_target  := id1_btb_target
+  io.output.id_slot1_btb_index   := id1_btb_index
+  io.output.id_slot1_btb_taken   := id1_btb_taken
+  io.output.id_slot1_btb_en      := id1_btb_en
+  io.output.id_slot1_bru_op      := id1_bru_op
+  io.output.id_slot1_mem_sign_exted := id1_mem_sign_exted
+  io.output.id_slot1_mem_size    := id1_mem_size
+  io.output.id_slot1_load_op     := id1_load_op
+  io.output.id_slot1_store_op    := id1_store_op
+  io.output.id_slot1_src1_is_pc  := id1_src1_is_pc
+  io.output.id_slot1_src2_is_imm := id1_src2_is_imm
+  io.output.id_slot1_src2_is_4   := id1_src2_is_4
+  io.output.id_slot1_inst_ld_en  := id1_inst_ld_en
+  io.output.id_slot1_inst_st_en  := id1_inst_st_en
   io.output.id_dual_issue_block  := (!id_slot1_valid).asBits ##
-                             (!(ds0_can_use_slot0 || (ds0_can_use_slot1 && id1_can_use_slot0))).asBits ##
+                             (!(ds0_issueable && ds1_issueable && assigned_slots_different && !mem_then_branch)).asBits ##
                              id1_bad_slot.asBits ##
                              id1_dep_on_ds0.asBits ##
                              (!id_ready_go).asBits ##
@@ -1165,56 +1248,56 @@ case class IdStage() extends Component {
 
   io.output.br_bus := B(0, CpuDefs.BR_BUS_WD bits)
 
-  io.output.exe_btb_target     := Mux(swap_dual_issue, id1_btb_target, id_btb_target)
-  io.output.exe_btb_index      := Mux(swap_dual_issue, id1_btb_index, id_btb_index)
-  io.output.exe_btb_taken      := Mux(swap_dual_issue, id1_btb_taken, id_btb_taken)
-  io.output.exe_btb_en         := Mux(swap_dual_issue, id1_btb_en, id_btb_en)
-  io.output.exe_bru_op         := Mux(swap_dual_issue, id1_bru_op, bru_op)
-  io.output.exe_csr_rstat_en   := Mux(swap_dual_issue, False, inst_csr_rstat_en)
-  io.output.exe_inst_st_en     := Mux(swap_dual_issue, B(0, 8 bits), inst_st_en)
-  io.output.exe_inst_ld_en     := Mux(swap_dual_issue, B(0, 8 bits), inst_ld_en)
-  io.output.exe_cnt_inst       := Mux(swap_dual_issue, False, inst_rdcntvl_w | inst_rdcntvh_w | inst_rdcntid_w)
+  io.output.exe_btb_target     := id_btb_target
+  io.output.exe_btb_index      := id_btb_index
+  io.output.exe_btb_taken      := id_btb_taken
+  io.output.exe_btb_en         := id_btb_en
+  io.output.exe_bru_op         := bru_op
+  io.output.exe_csr_rstat_en   := inst_csr_rstat_en
+  io.output.exe_inst_st_en     := inst_st_en
+  io.output.exe_inst_ld_en     := inst_ld_en
+  io.output.exe_cnt_inst       := inst_rdcntvl_w | inst_rdcntvh_w | inst_rdcntid_w
   io.output.exe_timer_64       := io.input.timer_64
-  io.output.exe_inst           := Mux(swap_dual_issue, id1_inst, id_inst)
-  io.output.exe_idle           := Mux(swap_dual_issue, False, inst_idle)
-  io.output.exe_br_pre_error   := Mux(swap_dual_issue, False, btb_pre_error_flush)
-  io.output.exe_br_pre         := Mux(swap_dual_issue, id1_br_to_btb, br_to_btb)
-  io.output.exe_icache_miss    := Mux(swap_dual_issue, id1_icache_miss, id_icache_miss)
-  io.output.exe_br_inst        := Mux(swap_dual_issue, id1_br_inst, br_inst)
-  io.output.exe_preld          := Mux(swap_dual_issue, False, inst_preld)
-  io.output.exe_cacop          := Mux(swap_dual_issue, False, inst_valid_cacop)
-  io.output.exe_mem_sign_exted := Mux(swap_dual_issue, False, mem_sign_exted)
-  io.output.exe_invtlb         := Mux(swap_dual_issue, False, inst_invtlb)
-  io.output.exe_tlbrd          := Mux(swap_dual_issue, False, inst_tlbrd)
-  io.output.exe_refetch        := Mux(swap_dual_issue, False, refetch)
-  io.output.exe_tlbfill        := Mux(swap_dual_issue, False, inst_tlbfill)
-  io.output.exe_tlbwr          := Mux(swap_dual_issue, False, inst_tlbwr)
-  io.output.exe_tlbsrch        := Mux(swap_dual_issue, False, inst_tlbsrch)
-  io.output.exe_sc_w           := Mux(swap_dual_issue, False, inst_sc_w)
-  io.output.exe_ll_w           := Mux(swap_dual_issue, False, inst_ll_w)
-  io.output.exe_excp_num       := Mux(swap_dual_issue, B(0, 9 bits), excp_num)
-  io.output.exe_csr_mask       := Mux(swap_dual_issue, False, csr_mask)
-  io.output.exe_csr_we         := Mux(swap_dual_issue, False, csr_we)
-  io.output.exe_csr_idx        := Mux(swap_dual_issue, B(0, 14 bits), csr_idx)
-  io.output.exe_res_from_csr   := Mux(swap_dual_issue, False, res_from_csr)
-  io.output.exe_csr_data       := Mux(swap_dual_issue, B(0, 32 bits), csr_data)
-  io.output.exe_ertn           := Mux(swap_dual_issue, False, inst_ertn)
-  io.output.exe_excp           := Mux(swap_dual_issue, False, excp)
-  io.output.exe_mem_size       := Mux(swap_dual_issue, B(0, 2 bits), mem_size)
-  io.output.exe_mul_div_op     := Mux(swap_dual_issue, B(0, 4 bits), mul_div_op)
-  io.output.exe_mul_div_sign   := Mux(swap_dual_issue, False, mul_div_sign)
-  io.output.exe_alu_op         := Mux(swap_dual_issue, id1_alu_op, alu_op)
-  io.output.exe_load_op        := Mux(swap_dual_issue, False, load_op)
-  io.output.exe_src1_is_pc     := Mux(swap_dual_issue, id1_src1_is_pc, src1_is_pc)
-  io.output.exe_src2_is_imm    := Mux(swap_dual_issue, id1_src2_is_imm, src2_is_imm)
-  io.output.exe_src2_is_4      := Mux(swap_dual_issue, id1_src2_is_4, src2_is_4)
-  io.output.exe_gr_we          := Mux(swap_dual_issue, id1_gr_we, gr_we)
-  io.output.exe_store_op       := Mux(swap_dual_issue, False, store_op)
-  io.output.exe_dest           := Mux(swap_dual_issue, id1_dest, dest)
-  io.output.exe_imm            := Mux(swap_dual_issue, id1_imm, id_imm)
-  io.output.exe_rj_value       := Mux(swap_dual_issue, id1_rj_value, rj_value)
-  io.output.exe_rkd_value      := Mux(swap_dual_issue, id1_rk_value, rkd_value)
-  io.output.exe_pc             := Mux(swap_dual_issue, id1_pc, id_pc)
+  io.output.exe_inst           := id_inst
+  io.output.exe_idle           := inst_idle
+  io.output.exe_br_pre_error   := btb_pre_error_flush
+  io.output.exe_br_pre         := br_to_btb
+  io.output.exe_icache_miss    := id_icache_miss
+  io.output.exe_br_inst        := br_inst
+  io.output.exe_preld          := inst_preld
+  io.output.exe_cacop          := inst_valid_cacop
+  io.output.exe_mem_sign_exted := mem_sign_exted
+  io.output.exe_invtlb         := inst_invtlb
+  io.output.exe_tlbrd          := inst_tlbrd
+  io.output.exe_refetch        := refetch
+  io.output.exe_tlbfill        := inst_tlbfill
+  io.output.exe_tlbwr          := inst_tlbwr
+  io.output.exe_tlbsrch        := inst_tlbsrch
+  io.output.exe_sc_w           := inst_sc_w
+  io.output.exe_ll_w           := inst_ll_w
+  io.output.exe_excp_num       := excp_num
+  io.output.exe_csr_mask       := csr_mask
+  io.output.exe_csr_we         := csr_we
+  io.output.exe_csr_idx        := csr_idx
+  io.output.exe_res_from_csr   := res_from_csr
+  io.output.exe_csr_data       := csr_data
+  io.output.exe_ertn           := inst_ertn
+  io.output.exe_excp           := excp
+  io.output.exe_mem_size       := mem_size
+  io.output.exe_mul_div_op     := mul_div_op
+  io.output.exe_mul_div_sign   := mul_div_sign
+  io.output.exe_alu_op         := alu_op
+  io.output.exe_load_op        := load_op
+  io.output.exe_src1_is_pc     := src1_is_pc
+  io.output.exe_src2_is_imm    := src2_is_imm
+  io.output.exe_src2_is_4      := src2_is_4
+  io.output.exe_gr_we          := gr_we
+  io.output.exe_store_op       := store_op
+  io.output.exe_dest           := dest
+  io.output.exe_imm            := id_imm
+  io.output.exe_rj_value       := rj_value
+  io.output.exe_rkd_value      := rkd_value
+  io.output.exe_pc             := id_pc
 
   // debug
   io.output.debug_rf_rdata1 := rf_raddr1.resized

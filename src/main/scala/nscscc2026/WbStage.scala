@@ -58,7 +58,16 @@ case class WbStage() extends Component {
       val wb_slot1_result = in Bits(32 bits)
       val wb_slot1_inst = in Bits(32 bits)
       val wb_slot1_pc = in Bits(32 bits)
-      val wb_slot1_older = in Bool()
+      val wb_slot1_excp = in Bool()
+      val wb_slot1_excp_num = in Bits(16 bits)
+      val wb_slot1_error_va = in Bits(32 bits)
+      val wb_slot1_access_mem = in Bool()
+      val wb_slot1_inst_ld_en = in Bits(8 bits)
+      val wb_slot1_inst_st_en = in Bits(8 bits)
+      val wb_slot1_st_data = in Bits(32 bits)
+      val wb_slot1_ld_vaddr = in Bits(32 bits)
+      val wb_slot1_ld_paddr = in Bits(32 bits)
+      val wb_slot1_data_uc = in Bool()
       val debug_break_point = in Bool ()
     }
 
@@ -120,6 +129,7 @@ case class WbStage() extends Component {
       val wb_valid_diff = out Bool ()
       val wb_cnt_inst_diff = out Bool ()
       val wb_timer_64_diff = out Bits (64 bits)
+      val wb_mem_index_diff = out Bits (8 bits)
       val wb_inst_ld_en_diff = out Bits (8 bits)
       val wb_ld_paddr_diff = out Bits (32 bits)
       val wb_ld_vaddr_diff = out Bits (32 bits)
@@ -129,6 +139,8 @@ case class WbStage() extends Component {
       val wb_st_data_diff = out Bits (32 bits)
       val wb_csr_rstat_en_diff = out Bool ()
       val wb_csr_data_diff = out Bits (32 bits)
+      val excp_pc_diff = out Bits (32 bits)
+      val excp_inst_diff = out Bits (32 bits)
     }
   }
 
@@ -187,7 +199,16 @@ case class WbStage() extends Component {
   val wb_slot1_result = mem_to_wb_reg.io.output.wb_slot1_result
   val wb_slot1_inst = mem_to_wb_reg.io.output.wb_slot1_inst
   val wb_slot1_pc = mem_to_wb_reg.io.output.wb_slot1_pc
-  val wb_slot1_older = mem_to_wb_reg.io.output.wb_slot1_older
+  val wb_slot1_excp = mem_to_wb_reg.io.output.wb_slot1_excp
+  val wb_slot1_excp_num = mem_to_wb_reg.io.output.wb_slot1_excp_num
+  val wb_slot1_error_va = mem_to_wb_reg.io.output.wb_slot1_error_va
+  val wb_slot1_access_mem = mem_to_wb_reg.io.output.wb_slot1_access_mem
+  val wb_slot1_inst_ld_en = mem_to_wb_reg.io.output.wb_slot1_inst_ld_en
+  val wb_slot1_inst_st_en = mem_to_wb_reg.io.output.wb_slot1_inst_st_en
+  val wb_slot1_st_data = mem_to_wb_reg.io.output.wb_slot1_st_data
+  val wb_slot1_ld_vaddr = mem_to_wb_reg.io.output.wb_slot1_ld_vaddr
+  val wb_slot1_ld_paddr = mem_to_wb_reg.io.output.wb_slot1_ld_paddr
+  val wb_slot1_data_uc = mem_to_wb_reg.io.output.wb_slot1_data_uc
 
   io.output.invtlb_vpn    := wb_invtlb_vpn
   io.output.invtlb_asid   := wb_invtlb_asid
@@ -264,29 +285,43 @@ case class WbStage() extends Component {
   mem_to_wb_reg.io.input.wb_slot1_result := io.input.wb_slot1_result
   mem_to_wb_reg.io.input.wb_slot1_inst := io.input.wb_slot1_inst
   mem_to_wb_reg.io.input.wb_slot1_pc := io.input.wb_slot1_pc
-  mem_to_wb_reg.io.input.wb_slot1_older := io.input.wb_slot1_older
+  mem_to_wb_reg.io.input.wb_slot1_excp := io.input.wb_slot1_excp
+  mem_to_wb_reg.io.input.wb_slot1_excp_num := io.input.wb_slot1_excp_num
+  mem_to_wb_reg.io.input.wb_slot1_error_va := io.input.wb_slot1_error_va
+  mem_to_wb_reg.io.input.wb_slot1_access_mem := io.input.wb_slot1_access_mem
+  mem_to_wb_reg.io.input.wb_slot1_inst_ld_en := io.input.wb_slot1_inst_ld_en
+  mem_to_wb_reg.io.input.wb_slot1_inst_st_en := io.input.wb_slot1_inst_st_en
+  mem_to_wb_reg.io.input.wb_slot1_st_data := io.input.wb_slot1_st_data
+  mem_to_wb_reg.io.input.wb_slot1_ld_vaddr := io.input.wb_slot1_ld_vaddr
+  mem_to_wb_reg.io.input.wb_slot1_ld_paddr := io.input.wb_slot1_ld_paddr
+  mem_to_wb_reg.io.input.wb_slot1_data_uc := io.input.wb_slot1_data_uc
 
   io.output.real_br_inst      := wb_br_inst && io.output.real_valid
   io.output.real_icache_miss  := wb_icache_miss && io.output.real_valid
-  io.output.real_dcache_miss  := wb_dcache_miss && io.output.real_valid
-  io.output.real_mem_inst     := wb_access_mem && io.output.real_valid
+  io.output.real_dcache_miss  := wb_dcache_miss && (io.output.real_valid || io.output.real_valid2)
+  io.output.real_mem_inst     := (wb_access_mem && io.output.real_valid) || (wb_slot1_access_mem && io.output.real_valid2)
   io.output.real_br_pre       := wb_br_pre && io.output.real_valid
   io.output.real_br_pre_error := wb_br_pre_error && io.output.real_valid
 
-  io.output.real_valid := wb_valid & ~wb_excp // wb valid and no exception
-  io.output.real_valid2 := io.output.real_valid && wb_slot1_valid
+  io.output.real_valid := wb_valid && !wb_excp
+  io.output.real_valid2 := wb_valid && wb_slot1_valid && !wb_excp && !wb_slot1_excp
 
-  rf_we    := Mux(wb_slot1_older, wb_slot1_gr_we && io.output.real_valid2, wb_gr_we && io.output.real_valid)
-  rf_waddr := Mux(wb_slot1_older, wb_slot1_dest, wb_dest)
-  rf_wdata := Mux(wb_slot1_older, wb_slot1_result, wb_final_result)
-  rf2_we    := Mux(wb_slot1_older, wb_gr_we && io.output.real_valid, wb_slot1_gr_we && io.output.real_valid2)
-  rf2_waddr := Mux(wb_slot1_older, wb_dest, wb_slot1_dest)
-  rf2_wdata := Mux(wb_slot1_older, wb_final_result, wb_slot1_result)
+  rf_we    := wb_gr_we && io.output.real_valid
+  rf_waddr := wb_dest
+  rf_wdata := wb_final_result
+  rf2_we    := wb_slot1_gr_we && io.output.real_valid2
+  rf2_waddr := wb_slot1_dest
+  rf2_wdata := wb_slot1_result
 
-  io.output.excp_flush    := wb_excp & wb_valid
+  val lane1_exception_selected = wb_valid && !wb_excp && wb_slot1_valid && wb_slot1_excp
+  val effective_excp_num = Mux(lane1_exception_selected, wb_slot1_excp_num, wb_excp_num)
+  val effective_excp_pc = Mux(lane1_exception_selected, wb_slot1_pc, wb_pc)
+  val effective_error_va = Mux(lane1_exception_selected, wb_slot1_error_va, wb_error_va)
+
+  io.output.excp_flush    := wb_valid && (wb_excp || lane1_exception_selected)
   io.output.ertn_flush    := wb_ertn & io.output.real_valid
   io.output.refetch_flush := (wb_csr_we || ((wb_ll_w || wb_sc_w) && !wb_excp) || wb_refetch) && wb_valid
-  io.output.csr_era       := wb_pc
+  io.output.csr_era       := effective_excp_pc
   io.output.csr_wr_en     := wb_csr_we && io.output.real_valid
   io.output.wr_csr_addr   := wb_csr_idx
   io.output.wr_csr_data   := wb_csr_result
@@ -333,36 +368,36 @@ case class WbStage() extends Component {
   // packed as {csr_ecode, va_error, bad_va, csr_esubcode, excp_tlbrefill, excp_tlb, excp_tlb_vppn}
   val excp_pack = Bits(69 bits)
   excp_pack := B(0, 69 bits)
-  when(wb_excp_num(0)) {
+  when(effective_excp_num(0)) {
     excp_pack := B(CpuDefs.ECODE_INT, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (wb_excp_num(1)) {
-    excp_pack := B(CpuDefs.ECODE_ADEF, 6 bits) ## wb_valid ## wb_pc ## B(CpuDefs.ESUBCODE_ADEF, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (wb_excp_num(2)) {
-    excp_pack := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## wb_pc ## B(0, 9 bits) ## wb_valid ## wb_valid ## wb_pc(31 downto 13)
-  } elsewhen (wb_excp_num(3)) {
-    excp_pack := B(CpuDefs.ECODE_PIF, 6 bits) ## wb_valid ## wb_pc ## B(0, 9 bits) ## False ## wb_valid ## wb_pc(31 downto 13)
-  } elsewhen (wb_excp_num(4)) {
-    excp_pack := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## wb_pc ## B(0, 9 bits) ## False ## wb_valid ## wb_pc(31 downto 13)
-  } elsewhen (wb_excp_num(5)) {
+  } elsewhen (effective_excp_num(1)) {
+    excp_pack := B(CpuDefs.ECODE_ADEF, 6 bits) ## wb_valid ## effective_excp_pc ## B(CpuDefs.ESUBCODE_ADEF, 9 bits) ## False ## False ## B(0, 19 bits)
+  } elsewhen (effective_excp_num(2)) {
+    excp_pack := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_excp_pc(31 downto 13)
+  } elsewhen (effective_excp_num(3)) {
+    excp_pack := B(CpuDefs.ECODE_PIF, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
+  } elsewhen (effective_excp_num(4)) {
+    excp_pack := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
+  } elsewhen (effective_excp_num(5)) {
     excp_pack := B(CpuDefs.ECODE_SYS, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (wb_excp_num(6)) {
+  } elsewhen (effective_excp_num(6)) {
     excp_pack := B(CpuDefs.ECODE_BRK, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (wb_excp_num(7)) {
+  } elsewhen (effective_excp_num(7)) {
     excp_pack := B(CpuDefs.ECODE_INE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (wb_excp_num(8)) { // close ipe excp now
+  } elsewhen (effective_excp_num(8)) { // close ipe excp now
     excp_pack := B(CpuDefs.ECODE_IPE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (wb_excp_num(9)) {
-    excp_pack := B(CpuDefs.ECODE_ALE, 6 bits) ## wb_valid ## wb_error_va ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (wb_excp_num(11)) {
-    excp_pack := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## wb_error_va ## B(0, 9 bits) ## wb_valid ## wb_valid ## wb_error_va(31 downto 13)
-  } elsewhen (wb_excp_num(12)) {
-    excp_pack := B(CpuDefs.ECODE_PME, 6 bits) ## wb_valid ## wb_error_va ## B(0, 9 bits) ## False ## wb_valid ## wb_error_va(31 downto 13)
-  } elsewhen (wb_excp_num(13)) {
-    excp_pack := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## wb_error_va ## B(0, 9 bits) ## False ## wb_valid ## wb_error_va(31 downto 13)
-  } elsewhen (wb_excp_num(14)) {
-    excp_pack := B(CpuDefs.ECODE_PIS, 6 bits) ## wb_valid ## wb_error_va ## B(0, 9 bits) ## False ## wb_valid ## wb_error_va(31 downto 13)
-  } elsewhen (wb_excp_num(15)) {
-    excp_pack := B(CpuDefs.ECODE_PIL, 6 bits) ## wb_valid ## wb_error_va ## B(0, 9 bits) ## False ## wb_valid ## wb_error_va(31 downto 13)
+  } elsewhen (effective_excp_num(9)) {
+    excp_pack := B(CpuDefs.ECODE_ALE, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  } elsewhen (effective_excp_num(11)) {
+    excp_pack := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_error_va(31 downto 13)
+  } elsewhen (effective_excp_num(12)) {
+    excp_pack := B(CpuDefs.ECODE_PME, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+  } elsewhen (effective_excp_num(13)) {
+    excp_pack := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+  } elsewhen (effective_excp_num(14)) {
+    excp_pack := B(CpuDefs.ECODE_PIS, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+  } elsewhen (effective_excp_num(15)) {
+    excp_pack := B(CpuDefs.ECODE_PIL, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
   }
 
   io.output.csr_ecode      := excp_pack(68 downto 63)
@@ -377,30 +412,40 @@ case class WbStage() extends Component {
   io.output.invtlb_op := wb_dest
 
   // debug info generate
-  io.output.debug_wb_pc       := Mux(wb_slot1_older, wb_slot1_pc, wb_pc)
+  io.output.debug_wb_pc       := wb_pc
   io.output.debug_wb_rf_wen   := Mux(rf_we, B"4'b1111", B"4'b0000")
   io.output.debug_wb_rf_wnum  := rf_waddr
   io.output.debug_wb_rf_wdata := rf_wdata
-  io.output.debug_wb_inst     := Mux(wb_slot1_older, wb_slot1_inst, wb_inst)
+  io.output.debug_wb_inst     := wb_inst
   io.output.debug_ws_valid    := wb_valid
-  io.output.debug1_wb_pc       := Mux(wb_slot1_older, wb_pc, wb_slot1_pc)
+  io.output.debug1_wb_pc       := wb_slot1_pc
   io.output.debug1_wb_rf_wen   := Mux(rf2_we, B"4'b1111", B"4'b0000")
   io.output.debug1_wb_rf_wnum  := rf2_waddr
   io.output.debug1_wb_rf_wdata := rf2_wdata
-  io.output.debug1_wb_inst     := Mux(wb_slot1_older, wb_inst, wb_slot1_inst)
+  io.output.debug1_wb_inst     := wb_slot1_inst
 
   io.output.wb_valid_diff        := io.output.real_valid
   io.output.wb_cnt_inst_diff     := wb_cnt_inst
   io.output.wb_timer_64_diff     := wb_timer_64
-  io.output.wb_inst_ld_en_diff   := wb_inst_ld_en
-  io.output.wb_ld_paddr_diff     := wb_ld_paddr
-  io.output.wb_ld_vaddr_diff     := wb_ld_vaddr
-  io.output.wb_inst_st_en_diff   := wb_inst_st_en
-  io.output.wb_st_paddr_diff     := wb_ld_paddr
-  io.output.wb_st_vaddr_diff     := wb_ld_vaddr
-  io.output.wb_st_data_diff      := wb_st_data
+  val diff_slot1_mem = io.output.real_valid2 && wb_slot1_access_mem
+  val diff_slot0_mem = io.output.real_valid && wb_access_mem
+  io.output.wb_mem_index_diff    := Mux(diff_slot1_mem, B(1, 8 bits), B(0, 8 bits))
+  io.output.wb_inst_ld_en_diff   := Mux(diff_slot1_mem, wb_slot1_inst_ld_en,
+                                         Mux(diff_slot0_mem, wb_inst_ld_en, B(0, 8 bits)))
+  io.output.wb_ld_paddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_paddr,
+                                         Mux(diff_slot0_mem, wb_ld_paddr, B(0, 32 bits)))
+  io.output.wb_ld_vaddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_vaddr,
+                                         Mux(diff_slot0_mem, wb_ld_vaddr, B(0, 32 bits)))
+  io.output.wb_inst_st_en_diff   := Mux(diff_slot1_mem, wb_slot1_inst_st_en,
+                                         Mux(diff_slot0_mem, wb_inst_st_en, B(0, 8 bits)))
+  io.output.wb_st_paddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_paddr,
+                                         Mux(diff_slot0_mem, wb_ld_paddr, B(0, 32 bits)))
+  io.output.wb_st_vaddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_vaddr,
+                                         Mux(diff_slot0_mem, wb_ld_vaddr, B(0, 32 bits)))
+  io.output.wb_st_data_diff      := Mux(diff_slot1_mem, wb_slot1_st_data,
+                                         Mux(diff_slot0_mem, wb_st_data, B(0, 32 bits)))
   io.output.wb_csr_rstat_en_diff := wb_csr_rstat_en
   io.output.wb_csr_data_diff     := wb_csr_data
+  io.output.excp_pc_diff          := effective_excp_pc
+  io.output.excp_inst_diff        := Mux(lane1_exception_selected, wb_slot1_inst, wb_inst)
 }
-
-
