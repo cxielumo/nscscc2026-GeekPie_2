@@ -25,9 +25,12 @@ case class IfStage() extends Component {
       val inst_data_ok = in Bool ()
       val icache_miss = in Bool ()
       val inst_rdata = in Bits (32 bits)
+      val inst_rdata_meta = in Bits (FetchPredecode.Width bits)
       val inst_rdata_next = in Bits (32 bits)
+      val inst_rdata_next_meta = in Bits (FetchPredecode.Width bits)
       val inst_rdata_next_valid = in Bool ()
       val inst_rdata_next2 = in Bits (32 bits)
+      val inst_rdata_next2_meta = in Bits (FetchPredecode.Width bits)
       val inst_rdata_next2_valid = in Bool ()
       val csr_pg = in Bool ()
       val csr_da = in Bool ()
@@ -111,9 +114,12 @@ case class IfStage() extends Component {
   val btb_lock_en           = Reg(Bool()) init (False)
 
   val inst_rd_buff          = Reg(Bits(32 bits))                        // no reset
+  val inst_rd_meta_buff     = Reg(Bits(FetchPredecode.Width bits))
   val inst_rd_next_buff     = Reg(Bits(32 bits))                        // no reset
+  val inst_rd_next_meta_buff = Reg(Bits(FetchPredecode.Width bits))
   val inst_rd_next_buff_valid = Reg(Bool()) init (False)
   val inst_rd_next2_buff    = Reg(Bits(32 bits))                        // no reset
+  val inst_rd_next2_meta_buff = Reg(Bits(FetchPredecode.Width bits))
   val inst_rd_next2_buff_valid = Reg(Bool()) init (False)
   val inst_buff_enable      = Reg(Bool()) init (False)
 
@@ -137,168 +143,16 @@ case class IfStage() extends Component {
   val flush_inst_go_dirt = flush_sign && io.input.inst_addr_ok && !io.input.idle_flush
 
   val if_inst = Mux(inst_buff_enable, inst_rd_buff, io.input.inst_rdata)
+  val if_inst_meta = Mux(inst_buff_enable, inst_rd_meta_buff, io.input.inst_rdata_meta)
   val if_inst_next = Mux(inst_buff_enable, inst_rd_next_buff, io.input.inst_rdata_next)
+  val if_inst_next_meta = Mux(inst_buff_enable, inst_rd_next_meta_buff, io.input.inst_rdata_next_meta)
   val if_inst_next_valid = Mux(inst_buff_enable, inst_rd_next_buff_valid, io.input.inst_rdata_next_valid)
   val if_inst_next2 = Mux(inst_buff_enable, inst_rd_next2_buff, io.input.inst_rdata_next2)
+  val if_inst_next2_meta = Mux(inst_buff_enable, inst_rd_next2_meta_buff, io.input.inst_rdata_next2_meta)
   val if_inst_next2_valid = Mux(inst_buff_enable, inst_rd_next2_buff_valid, io.input.inst_rdata_next2_valid)
 
-  def isSimpleAlu(inst: Bits): Bool = {
-    val op_31_26 = inst(31 downto 26)
-    val op_25_22 = inst(25 downto 22)
-    val op_21_20 = inst(21 downto 20)
-    val op_19_15 = inst(19 downto 15)
-    val op_31_26_d = Tools.decode(op_31_26)
-    val op_25_22_d = Tools.decode(op_25_22)
-    val op_21_20_d = Tools.decode(op_21_20)
-    val op_19_15_d = Tools.decode(op_19_15)
-
-    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
-      (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
-       op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
-       op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
-       op_19_15_d(0x10))) |
-    (op_31_26_d(0x00) & op_25_22_d(0x1) & op_21_20_d(0x0) &
-      (op_19_15_d(0x01) | op_19_15_d(0x09) | op_19_15_d(0x11))) |
-    (op_31_26_d(0x00) & (op_25_22_d(0x8) | op_25_22_d(0x9) | op_25_22_d(0xa) |
-      op_25_22_d(0xd) | op_25_22_d(0xe) | op_25_22_d(0xf))) |
-    ((op_31_26_d(0x05) | op_31_26_d(0x06) | op_31_26_d(0x07)) & !inst(25))
-  }
-
-  def isMul(inst: Bits): Bool = {
-    val op_31_26 = inst(31 downto 26)
-    val op_25_22 = inst(25 downto 22)
-    val op_21_20 = inst(21 downto 20)
-    val op_19_15 = inst(19 downto 15)
-    val op_31_26_d = Tools.decode(op_31_26)
-    val op_25_22_d = Tools.decode(op_25_22)
-    val op_21_20_d = Tools.decode(op_21_20)
-    val op_19_15_d = Tools.decode(op_19_15)
-
-    op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
-      (op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))
-  }
-
-  def isDiv(inst: Bits): Bool = {
-    val op_31_26_d = Tools.decode(inst(31 downto 26))
-    val op_25_22_d = Tools.decode(inst(25 downto 22))
-    val op_21_20_d = Tools.decode(inst(21 downto 20))
-    val op_19_15_d = Tools.decode(inst(19 downto 15))
-
-    op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x2) &
-      (op_19_15_d(0x00) | op_19_15_d(0x01) | op_19_15_d(0x02) | op_19_15_d(0x03))
-  }
-
-  def isBru(inst: Bits): Bool = {
-    val op_31_26_d = Tools.decode(inst(31 downto 26))
-    op_31_26_d(0x13) | op_31_26_d(0x14) | op_31_26_d(0x15) |
-    op_31_26_d(0x16) | op_31_26_d(0x17) | op_31_26_d(0x18) |
-    op_31_26_d(0x19) | op_31_26_d(0x1a) | op_31_26_d(0x1b)
-  }
-
-  def isBl(inst: Bits): Bool = Tools.decode(inst(31 downto 26))(0x15)
-
-  def isJirl(inst: Bits): Bool = Tools.decode(inst(31 downto 26))(0x13)
-
-  def isConditionalBru(inst: Bits): Bool = {
-    val op_31_26_d = Tools.decode(inst(31 downto 26))
-    op_31_26_d(0x16) | op_31_26_d(0x17) | op_31_26_d(0x18) |
-      op_31_26_d(0x19) | op_31_26_d(0x1a) | op_31_26_d(0x1b)
-  }
-
-  def isAgu(inst: Bits): Bool = {
-    val op_31_26_d = Tools.decode(inst(31 downto 26))
-    val op_25_22_d = Tools.decode(inst(25 downto 22))
-    op_31_26_d(0x0a) &
-      (op_25_22_d(0x0) | op_25_22_d(0x1) | op_25_22_d(0x2) |
-       op_25_22_d(0x4) | op_25_22_d(0x5) | op_25_22_d(0x6) |
-       op_25_22_d(0x8) | op_25_22_d(0x9))
-  }
-
-  def isLoad(inst: Bits): Bool = {
-    val op_31_26_d = Tools.decode(inst(31 downto 26))
-    val op_25_22_d = Tools.decode(inst(25 downto 22))
-    op_31_26_d(0x0a) &
-      (op_25_22_d(0x0) | op_25_22_d(0x1) | op_25_22_d(0x2) |
-       op_25_22_d(0x8) | op_25_22_d(0x9))
-  }
-
-  def isStore(inst: Bits): Bool = {
-    val op_31_26_d = Tools.decode(inst(31 downto 26))
-    val op_25_22_d = Tools.decode(inst(25 downto 22))
-    op_31_26_d(0x0a) &
-      (op_25_22_d(0x4) | op_25_22_d(0x5) | op_25_22_d(0x6))
-  }
-
-  def writesPairDest(inst: Bits): Bool = isSimpleAlu(inst) | isMul(inst) | isDiv(inst) |
-    isBl(inst) | isJirl(inst) | isLoad(inst)
-
-  def needRj(inst: Bits): Bool = {
-    val op_31_26 = inst(31 downto 26)
-    val op_25_22 = inst(25 downto 22)
-    val op_21_20 = inst(21 downto 20)
-    val op_19_15 = inst(19 downto 15)
-    val op_31_26_d = Tools.decode(op_31_26)
-    val op_25_22_d = Tools.decode(op_25_22)
-    val op_21_20_d = Tools.decode(op_21_20)
-    val op_19_15_d = Tools.decode(op_19_15)
-
-    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
-      (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
-       op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
-       op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
-       op_19_15_d(0x10) | op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))) |
-    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x2) &
-      (op_19_15_d(0x00) | op_19_15_d(0x01) | op_19_15_d(0x02) | op_19_15_d(0x03))) |
-    (op_31_26_d(0x00) & (op_25_22_d(0x8) | op_25_22_d(0x9) | op_25_22_d(0xa) |
-      op_25_22_d(0xd) | op_25_22_d(0xe) | op_25_22_d(0xf))) |
-    (op_31_26_d(0x00) & op_25_22_d(0x1) & op_21_20_d(0x0) &
-      (op_19_15_d(0x01) | op_19_15_d(0x09) | op_19_15_d(0x11))) |
-    isAgu(inst)
-  }
-
-  def needRk(inst: Bits): Bool = {
-    val op_31_26 = inst(31 downto 26)
-    val op_25_22 = inst(25 downto 22)
-    val op_21_20 = inst(21 downto 20)
-    val op_19_15 = inst(19 downto 15)
-    val op_31_26_d = Tools.decode(op_31_26)
-    val op_25_22_d = Tools.decode(op_25_22)
-    val op_21_20_d = Tools.decode(op_21_20)
-    val op_19_15_d = Tools.decode(op_19_15)
-
-    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x1) &
-      (op_19_15_d(0x00) | op_19_15_d(0x02) | op_19_15_d(0x04) | op_19_15_d(0x05) |
-       op_19_15_d(0x08) | op_19_15_d(0x09) | op_19_15_d(0x0a) | op_19_15_d(0x0b) |
-       op_19_15_d(0x0c) | op_19_15_d(0x0d) | op_19_15_d(0x0e) | op_19_15_d(0x0f) |
-       op_19_15_d(0x10) | op_19_15_d(0x18) | op_19_15_d(0x19) | op_19_15_d(0x1a))) |
-    (op_31_26_d(0x00) & op_25_22_d(0x0) & op_21_20_d(0x2) &
-      (op_19_15_d(0x00) | op_19_15_d(0x01) | op_19_15_d(0x02) | op_19_15_d(0x03)))
-  }
-
-  def staticPairValid(first: Bits, second: Bits, secondValid: Bool): Bool = {
-    val dest0 = Mux(isBl(first), B(1, 5 bits), first(4 downto 0))
-    val dest0Valid = writesPairDest(first) && (dest0 =/= B(0, 5 bits))
-    val dest1 = Mux(isBl(second), B(1, 5 bits), second(4 downto 0))
-    val dest1Valid = writesPairDest(second) && (dest1 =/= B(0, 5 bits))
-    val rj1 = second(9 downto 5)
-    val rkd1 = Mux(isConditionalBru(second) || isStore(second), second(4 downto 0), second(14 downto 10))
-    val needRj1 = needRj(second) | isConditionalBru(second) | isJirl(second)
-    val needRkd1 = needRk(second) | isConditionalBru(second) | isStore(second)
-    val resourcePair =
-      (isSimpleAlu(first) && (isSimpleAlu(second) | isMul(second) | isDiv(second) | isBru(second) | isAgu(second))) |
-      (isMul(first) && (isSimpleAlu(second) | isDiv(second) | isBru(second) | isAgu(second))) |
-      (isDiv(first) && (isSimpleAlu(second) | isMul(second) | isBru(second) | isAgu(second))) |
-      (isBru(first) && (isSimpleAlu(second) | isMul(second) | isDiv(second) | isAgu(second))) |
-      (isAgu(first) && (isSimpleAlu(second) | isMul(second) | isDiv(second)))
-
-    secondValid && resourcePair &&
-      !(dest0Valid && needRj1 && (rj1 === dest0)) &&
-      !(dest0Valid && needRkd1 && (rkd1 === dest0)) &&
-      !(dest0Valid && dest1Valid && (dest1 === dest0))
-  }
-
-  val currentPairValid = staticPairValid(if_inst, if_inst_next, if_inst_next_valid)
-  val nextPairValid = staticPairValid(if_inst_next, if_inst_next2, if_inst_next2_valid)
+  val currentPairValid = FetchPredecode.pairValid(if_inst_meta, if_inst_next_meta, if_inst_next_valid)
+  val nextPairValid = FetchPredecode.pairValid(if_inst_next_meta, if_inst_next2_meta, if_inst_next2_valid)
   val crossLinePair = if_pc(3 downto 2).andR
   val if_static_pair_valid = currentPairValid && !(crossLinePair && nextPairValid)
 
@@ -334,9 +188,11 @@ case class IfStage() extends Component {
   val btb_taken_t  = btb_lock_en && btb_lock_buffer(39) || io.input.btb_taken
   val btb_en_t     = btb_lock_en || io.input.btb_en
   // The second cache word is PC + 4, so it is speculative only for a not-taken BRU prediction.
-  val bruPredictedNotTaken = isBru(if_inst) && btb_en_t && !btb_taken_t
+  val bruPredictedNotTaken = FetchPredecode.isBru(if_inst_meta) && btb_en_t && !btb_taken_t
   val if_pair_seq_valid = if_static_pair_valid && (!btb_en_t || bruPredictedNotTaken)
-  val seq_pc = (if_pc.asUInt + Mux(if_pair_seq_valid, U(8, 32 bits), U(4, 32 bits))).asBits
+  val seqPcPlus4 = (if_pc.asUInt + U(4, 32 bits)).asBits
+  val seqPcPlus8 = (if_pc.asUInt + U(8, 32 bits)).asBits
+  val seq_pc = Mux(if_pair_seq_valid, seqPcPlus8, seqPcPlus4)
 
   // exception / flush entries
   val excp_entry = Mux(io.input.excp_tlbrefill, io.input.csr_tlbrentry, B(0, 32 bits)) |
@@ -504,9 +360,12 @@ case class IfStage() extends Component {
     inst_rd_next2_buff_valid := False
   } .elsewhen(io.input.inst_data_ok && !io.input.id_allowin) {
     inst_rd_buff             := io.input.inst_rdata
+    inst_rd_meta_buff        := io.input.inst_rdata_meta
     inst_rd_next_buff        := io.input.inst_rdata_next
+    inst_rd_next_meta_buff   := io.input.inst_rdata_next_meta
     inst_rd_next_buff_valid  := io.input.inst_rdata_next_valid
     inst_rd_next2_buff       := io.input.inst_rdata_next2
+    inst_rd_next2_meta_buff  := io.input.inst_rdata_next2_meta
     inst_rd_next2_buff_valid := io.input.inst_rdata_next2_valid
     inst_buff_enable         := True
   }

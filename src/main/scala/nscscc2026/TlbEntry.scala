@@ -111,15 +111,57 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String) extends Component {
 
   val matchIndex = Tools.encode(matches.asBits).asUInt
 
-  io.output.found := matches.asBits.orR
+  def balancedBitsOr(values: Seq[Bits]): Bits = {
+    if (values.length == 1) {
+      values.head
+    } else {
+      val (left, right) = values.splitAt(values.length / 2)
+      balancedBitsOr(left) | balancedBitsOr(right)
+    }
+  }
+
+  def balancedBoolOr(values: Seq[Bool]): Bool = {
+    if (values.length == 1) {
+      values.head
+    } else {
+      val (left, right) = values.splitAt(values.length / 2)
+      balancedBoolOr(left) | balancedBoolOr(right)
+    }
+  }
+
+  def selectBits(values: Seq[Bits], width: Int): Bits = balancedBitsOr(
+    values.zipWithIndex.map { case (value, index) => Mux(matches(index), value, B(0, width bits)) }
+  )
+
+  def selectBool(values: Seq[Bool]): Bool = balancedBoolOr(
+    values.zipWithIndex.map { case (value, index) => matches(index) && value }
+  )
+
+  val selectedPpn = (0 until tlbnum).map { index =>
+    Mux(oddPageByEntry(index), tlb_ppn1(index), tlb_ppn0(index))
+  }
+  val selectedV = (0 until tlbnum).map { index =>
+    Mux(oddPageByEntry(index), tlb_v1(index), tlb_v0(index))
+  }
+  val selectedD = (0 until tlbnum).map { index =>
+    Mux(oddPageByEntry(index), tlb_d1(index), tlb_d0(index))
+  }
+  val selectedMat = (0 until tlbnum).map { index =>
+    Mux(oddPageByEntry(index), tlb_mat1(index), tlb_mat0(index))
+  }
+  val selectedPlv = (0 until tlbnum).map { index =>
+    Mux(oddPageByEntry(index), tlb_plv1(index), tlb_plv0(index))
+  }
+
+  io.output.found := balancedBoolOr((0 until tlbnum).map(matches(_)))
   io.output.index := matchIndex.asBits.resize(5)
   io.output.hit   := fetch_r && io.output.found
-  io.output.ps    := tlb_ps(matchIndex)
-  io.output.ppn   := Mux(oddPageByEntry(matchIndex), tlb_ppn1(matchIndex), tlb_ppn0(matchIndex))
-  io.output.v     := Mux(oddPageByEntry(matchIndex), tlb_v1(matchIndex)  , tlb_v0(matchIndex)  )
-  io.output.d     := Mux(oddPageByEntry(matchIndex), tlb_d1(matchIndex)  , tlb_d0(matchIndex)  )
-  io.output.mat   := Mux(oddPageByEntry(matchIndex), tlb_mat1(matchIndex), tlb_mat0(matchIndex))
-  io.output.plv   := Mux(oddPageByEntry(matchIndex), tlb_plv1(matchIndex), tlb_plv0(matchIndex))
+  io.output.ps    := selectBits((0 until tlbnum).map(tlb_ps(_)), 6)
+  io.output.ppn   := selectBits(selectedPpn, 20)
+  io.output.v     := selectBool(selectedV)
+  io.output.d     := selectBool(selectedD)
+  io.output.mat   := selectBits(selectedMat, 2)
+  io.output.plv   := selectBits(selectedPlv, 2)
 
   when(io.input.we) {
     val writeIndex = io.input.w_index.asUInt

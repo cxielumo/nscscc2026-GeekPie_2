@@ -119,9 +119,12 @@ case class Top() extends Component {
       if_stage.io.input.inst_data_ok    := icache.io.output.data_ok
       if_stage.io.input.icache_miss     := icache.io.output.cache_miss
       if_stage.io.input.inst_rdata      := icache.io.output.rdata
+      if_stage.io.input.inst_rdata_meta := icache.io.output.rdata_meta
       if_stage.io.input.inst_rdata_next := icache.io.output.rdata_next
+      if_stage.io.input.inst_rdata_next_meta := icache.io.output.rdata_next_meta
       if_stage.io.input.inst_rdata_next_valid := icache.io.output.rdata_next_valid
       if_stage.io.input.inst_rdata_next2 := icache.io.output.rdata_next2
+      if_stage.io.input.inst_rdata_next2_meta := icache.io.output.rdata_next2_meta
       if_stage.io.input.inst_rdata_next2_valid := icache.io.output.rdata_next2_valid
       if_stage.io.input.csr_pg          := u_csr.io.output.pg_out
       if_stage.io.input.csr_da          := u_csr.io.output.da_out
