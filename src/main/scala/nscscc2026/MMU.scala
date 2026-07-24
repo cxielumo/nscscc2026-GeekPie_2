@@ -42,6 +42,7 @@ class MMU(tlbnum: Int = 32) extends Component {
       val inst_index = out Bits (CacheConfig.IndexWidth bits)
       val inst_tag = out Bits (CacheConfig.TagWidth bits)
       val inst_offset = out Bits (4 bits)
+      val inst_tlb_valid = out Bool ()
       val inst_tlb_found = out Bool ()
       val inst_tlb_v = out Bool ()
       val inst_tlb_d = out Bool ()
@@ -90,16 +91,14 @@ class MMU(tlbnum: Int = 32) extends Component {
   val tlbWritePpn1   = Bits(20 bits)
 
   val tlbReadIndex = Bits(tlbIndexWidth bits)
-  val instVaddrBuffer = Reg(Bits(32 bits))
+  val instPaddrBuffer = Reg(Bits(32 bits))
+  val instAddrTransBuffer = Reg(Bool())
   val dataVaddrBuffer = Reg(Bits(32 bits))
   val instPaddr = Bits(32 bits)
   val dataPaddr = Bits(32 bits)
   val pagingMode = Bool()
   val plru = TreePLRU(tlbnum)
 
-  when(io.input.inst_fetch) {
-    instVaddrBuffer := io.input.inst_vaddr
-  }
   when(io.input.data_fetch) {
     dataVaddrBuffer := io.input.data_vaddr
   }
@@ -138,6 +137,7 @@ class MMU(tlbnum: Int = 32) extends Component {
   dtlbEntry.io.input.odd_page := io.input.data_vaddr(12)
   dtlbEntry.io.input.asid     := io.input.asid
 
+  io.output.inst_tlb_valid := itlbEntry.io.output.valid
   io.output.inst_tlb_found := itlbEntry.io.output.found
   instPageSize            := itlbEntry.io.output.ps
   instPpn                 := itlbEntry.io.output.ppn
@@ -156,7 +156,7 @@ class MMU(tlbnum: Int = 32) extends Component {
   io.output.data_tlb_plv   := dtlbEntry.io.output.plv
   io.output.tlbfill_index  := plru.io.output.victim.asBits.resize(5)
 
-  plru.io.input.inst_access := io.input.inst_addr_trans_en && itlbEntry.io.output.hit
+  plru.io.input.inst_access := instAddrTransBuffer && itlbEntry.io.output.hit
   plru.io.input.inst_index  := itlbEntry.io.output.index.asUInt.resize(tlbIndexWidth)
   plru.io.input.data_access := io.input.data_addr_trans_en && dtlbEntry.io.output.hit
   plru.io.input.data_index  := dtlbEntry.io.output.index.asUInt.resize(tlbIndexWidth)
@@ -201,22 +201,29 @@ class MMU(tlbnum: Int = 32) extends Component {
 
   pagingMode := !io.input.csr_da && io.input.csr_pg
 
-  instPaddr := Mux(
+  val incomingInstPaddr = Mux(
     pagingMode && io.input.inst_dmw0_en,
-    io.input.csr_dmw0(27 downto 25) ## instVaddrBuffer(28 downto 0),
+    io.input.csr_dmw0(27 downto 25) ## io.input.inst_vaddr(28 downto 0),
     Mux(
       pagingMode && io.input.inst_dmw1_en,
-      io.input.csr_dmw1(27 downto 25) ## instVaddrBuffer(28 downto 0),
-      instVaddrBuffer
+      io.input.csr_dmw1(27 downto 25) ## io.input.inst_vaddr(28 downto 0),
+      io.input.inst_vaddr
     )
   )
+
+  when(io.input.inst_fetch) {
+    instPaddrBuffer := incomingInstPaddr
+    instAddrTransBuffer := io.input.inst_addr_trans_en
+  }
+
+  instPaddr := instPaddrBuffer
 
   io.output.inst_offset := io.input.inst_vaddr(3 downto 0)
   io.output.inst_index := io.input.inst_vaddr(
     CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth
   )
   io.output.inst_tag := Mux(
-    io.input.inst_addr_trans_en,
+    instAddrTransBuffer,
     Mux(
       instPageSize === B(12, 6 bits),
       instPpn ## instPaddr(11 downto CacheConfig.TagLsb),

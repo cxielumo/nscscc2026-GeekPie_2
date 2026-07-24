@@ -137,6 +137,7 @@ case class Top() extends Component {
       if_stage.io.input.btb_taken       := btb.io.output.taken
       if_stage.io.input.btb_en          := btb.io.output.ret_en
       if_stage.io.input.btb_index       := btb.io.output.ret_index
+      if_stage.io.input.inst_tlb_valid  := addr_trans.io.output.inst_tlb_valid
       if_stage.io.input.inst_tlb_found  := addr_trans.io.output.inst_tlb_found
       if_stage.io.input.inst_tlb_v      := addr_trans.io.output.inst_tlb_v
       if_stage.io.input.inst_tlb_d      := addr_trans.io.output.inst_tlb_d

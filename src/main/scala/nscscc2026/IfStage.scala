@@ -43,6 +43,7 @@ case class IfStage() extends Component {
       val btb_taken = in Bool ()
       val btb_en = in Bool ()
       val btb_index = in Bits (CpuDefs.BTB_INDEX_WD bits)
+      val inst_tlb_valid = in Bool ()
       val inst_tlb_found = in Bool ()
       val inst_tlb_v = in Bool ()
       val inst_tlb_d = in Bool ()
@@ -171,9 +172,10 @@ case class IfStage() extends Component {
   val inst_addr_trans_en = pg_mode && !dmw0_en && !dmw1_en
 
   // tlb exceptions
-  val if_excp_tlbr = !io.input.inst_tlb_found && inst_addr_trans_en
-  val if_excp_pif  = !io.input.inst_tlb_v && inst_addr_trans_en
-  val if_excp_ppi  = (io.input.csr_plv.asUInt > io.input.inst_tlb_plv.asUInt) && inst_addr_trans_en
+  val if_excp_tlbr = io.input.inst_tlb_valid && !io.input.inst_tlb_found && inst_addr_trans_en
+  val if_excp_pif  = io.input.inst_tlb_valid && !io.input.inst_tlb_v && inst_addr_trans_en
+  val if_excp_ppi  = io.input.inst_tlb_valid &&
+                     (io.input.csr_plv.asUInt > io.input.inst_tlb_plv.asUInt) && inst_addr_trans_en
 
   val tlb_excp_cancel_req = if_excp_tlbr || if_excp_pif || if_excp_ppi
 
