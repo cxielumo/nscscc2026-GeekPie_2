@@ -17,6 +17,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
       val fetch = in Bool ()
       val vppn = in Bits (19 bits)
       val odd_page = in Bool ()
+      val vaddr_low = in Bits (12 bits)
       val asid = in Bits (10 bits)
       val we = in Bool ()
       val w_index = in Bits (indexWidth bits)
@@ -49,6 +50,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
       val hit = out Bool ()
       val ps = out Bits (6 bits)
       val ppn = out Bits (20 bits)
+      val translated_tag = out Bits (CacheConfig.TagWidth bits)
       val v = out Bool ()
       val d = out Bool ()
       val mat = out Bits (2 bits)
@@ -90,6 +92,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   val lookupVppn = Vec(Bits(19 bits), bankCount)
   val lookupOddPage = Vec(Bool(), bankCount)
   val lookupAsid = Vec(Bits(10 bits), bankCount)
+  val lookupVaddrLow = Bits(12 bits)
   val lookupValid = Bool()
 
   if (pipelineOutput) {
@@ -101,11 +104,13 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
       lookupOddPage(bank).addAttribute("keep", "true")
       lookupAsid(bank).addAttribute("keep", "true")
     }
+    lookupVaddrLow := io.input.vaddr_low
     lookupValid := io.input.fetch
   } else {
     val vppn_r = Vec.fill(bankCount)(Reg(Bits(19 bits)))
     val odd_page_r = Vec.fill(bankCount)(Reg(Bool()))
     val asid_r = Vec.fill(bankCount)(Reg(Bits(10 bits)))
+    val vaddrLow_r = Reg(Bits(12 bits))
     val fetch_r = Reg(Bool()) init False
 
     for (bank <- 0 until bankCount) {
@@ -121,6 +126,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
         odd_page_r(bank) := io.input.odd_page
         asid_r(bank) := io.input.asid
       }
+      vaddrLow_r := io.input.vaddr_low
     }
 
     for (bank <- 0 until bankCount) {
@@ -128,6 +134,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
       lookupOddPage(bank) := odd_page_r(bank)
       lookupAsid(bank) := asid_r(bank)
     }
+    lookupVaddrLow := vaddrLow_r
     lookupValid := fetch_r
   }
 
@@ -208,6 +215,11 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   val lookupIndex = matchIndex.asBits.resize(5)
   val lookupPs = selectBits((0 until tlbnum).map(tlb_ps(_)), 6)
   val lookupPpn = selectBits(selectedPpn, 20)
+  val lookupTranslatedTag = Mux(
+    lookupPs === B(12, 6 bits),
+    lookupPpn ## lookupVaddrLow(1 downto 0),
+    lookupPpn(19 downto 10) ## lookupVaddrLow
+  )
   val lookupV = selectBool(selectedV)
   val lookupD = selectBool(selectedD)
   val lookupMat = selectBits(selectedMat, 2)
@@ -220,6 +232,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
     val hit_r = Reg(Bool()) init False
     val ps_r = Reg(Bits(6 bits)) init 0
     val ppn_r = Reg(Bits(20 bits)) init 0
+    val translatedTag_r = Reg(Bits(CacheConfig.TagWidth bits)) init 0
     val v_r = Reg(Bool()) init False
     val d_r = Reg(Bool()) init False
     val mat_r = Reg(Bits(2 bits)) init 0
@@ -232,6 +245,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
       index_r := lookupIndex
       ps_r := lookupPs
       ppn_r := lookupPpn
+      translatedTag_r := lookupTranslatedTag
       v_r := lookupV
       d_r := lookupD
       mat_r := lookupMat
@@ -244,6 +258,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
     io.output.hit := hit_r
     io.output.ps := ps_r
     io.output.ppn := ppn_r
+    io.output.translated_tag := translatedTag_r
     io.output.v := v_r
     io.output.d := d_r
     io.output.mat := mat_r
@@ -255,6 +270,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
     io.output.hit := lookupValid && lookupFound
     io.output.ps := lookupPs
     io.output.ppn := lookupPpn
+    io.output.translated_tag := lookupTranslatedTag
     io.output.v := lookupV
     io.output.d := lookupD
     io.output.mat := lookupMat

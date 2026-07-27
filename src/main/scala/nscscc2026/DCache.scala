@@ -545,9 +545,11 @@ case class DCache() extends Component {
 
     wr_match_way_bank(i)(j) := write_state_is_full && (write_buffer_way(i) && (write_buffer_offset(3 downto 2) === B(j, 2 bits)))
 
-    way_bank_addra(i)(j) := Mux(wr_match_way_bank(i)(j), write_buffer_index,
-      Mux(addr_ok, io.input.index, B(0, CacheConfig.IndexWidth bits)) | /*lookup*/
-          Mux(!addr_ok, request_buffer_index, B(0, CacheConfig.IndexWidth bits)))
+    way_bank_addra(i)(j) := Mux(
+      wr_match_way_bank(i)(j),
+      write_buffer_index,
+      Mux(addr_ok, io.input.index, request_buffer_index)
+    )
 
     /*===============================bank we logic=================================*/
 
@@ -567,8 +569,7 @@ case class DCache() extends Component {
   for (i <- 0 until CacheConfig.Ways) {
     /*===============================tagv addra logic=================================*/
 
-    way_tagv_addra(i) := Mux(addr_ok, io.input.index, B(0, CacheConfig.IndexWidth bits)) |
-        Mux(!addr_ok, request_buffer_index, B(0, CacheConfig.IndexWidth bits))
+    way_tagv_addra(i) := Mux(addr_ok, io.input.index, request_buffer_index)
 
     /*===============================tagv ena logic=================================*/
 

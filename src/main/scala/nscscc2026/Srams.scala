@@ -18,6 +18,7 @@ case class DataBankSram() extends Component {
     }
   }
   val mem = Mem(Bits(32 bits), CacheConfig.Sets)
+  mem.addAttribute("ram_style", "block")
   mem.write(
     address = io.input.addra.asUInt,
     data    = io.input.dina,
@@ -43,6 +44,7 @@ case class TagvSram() extends Component {
     }
   }
   val mem = Mem(Bits(CacheConfig.TagvWidth bits), CacheConfig.Sets)
+  mem.addAttribute("ram_style", "block")
   mem.write(
     address = io.input.addra.asUInt,
     data    = io.input.dina,

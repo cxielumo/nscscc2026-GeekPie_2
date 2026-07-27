@@ -71,9 +71,15 @@ case class ICache() extends Component {
 
   val line_buffer0_valid = Reg(Bool()) init False
   val line_buffer0_vline = Reg(Bits(28 bits)) init 0
+  val line_buffer0_next_vline = Reg(Bits(28 bits)) init 0
+  val line_buffer0_next_index = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
+  val line_buffer0_page_last = Reg(Bool()) init False
   val line_buffer0_data  = Reg(Bits(128 bits)) init 0
   val line_buffer1_valid = Reg(Bool()) init False
   val line_buffer1_vline = Reg(Bits(28 bits)) init 0
+  val line_buffer1_next_vline = Reg(Bits(28 bits)) init 0
+  val line_buffer1_next_index = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
+  val line_buffer1_page_last = Reg(Bool()) init False
   val line_buffer1_data  = Reg(Bits(128 bits)) init 0
 
   val miss_buffer_replace_way = Reg(Bits(CacheConfig.Ways bits)) init 0
@@ -157,7 +163,8 @@ case class ICache() extends Component {
   val real_index  = Bits(CacheConfig.IndexWidth bits)
 
   val incoming_vline           = Bits(28 bits)
-  val incoming_next_vline      = Bits(28 bits)
+  val incoming_follow_vline    = Bits(28 bits)
+  val incoming_follow_index    = Bits(CacheConfig.IndexWidth bits)
   val incoming_line0_hit       = Bool()
   val incoming_line1_hit       = Bool()
   val incoming_line_source     = Bits(2 bits)
@@ -290,19 +297,19 @@ case class ICache() extends Component {
   real_tag := Mux(request_buffer_icacop, request_buffer_tag, io.input.tag)
 
   incoming_vline       := io.input.vaddr(31 downto 4)
-  incoming_next_vline  := (incoming_vline.asUInt + 1).asBits
   incoming_cacheable   := !(io.input.uncache_en || io.input.icacop_op_en)
   incoming_line0_hit   := incoming_cacheable && line_buffer0_valid && (line_buffer0_vline === incoming_vline)
   incoming_line1_hit   := incoming_cacheable && line_buffer1_valid && (line_buffer1_vline === incoming_vline)
   incoming_line_source := Mux(incoming_line0_hit, B"2'b01", Mux(incoming_line1_hit, B"2'b10", B"2'b00"))
-  incoming_follow_line_hit := (line_buffer0_valid && (line_buffer0_vline === incoming_next_vline)) ||
-                              (line_buffer1_valid && (line_buffer1_vline === incoming_next_vline))
-  incoming_page_last_line := incoming_vline(7 downto 0).andR
+  incoming_follow_vline := Mux(incoming_line0_hit, line_buffer0_next_vline, line_buffer1_next_vline)
+  incoming_follow_index := Mux(incoming_line0_hit, line_buffer0_next_index, line_buffer1_next_index)
+  incoming_follow_line_hit := incoming_line_source.orR &&
+                              ((line_buffer0_valid && (line_buffer0_vline === incoming_follow_vline)) ||
+                               (line_buffer1_valid && (line_buffer1_vline === incoming_follow_vline)))
+  incoming_page_last_line := Mux(incoming_line0_hit, line_buffer0_page_last, line_buffer1_page_last)
   incoming_probe := incoming_line_source.orR && real_offset(3 downto 2).andR && !incoming_follow_line_hit &&
                     !incoming_page_last_line && incoming_cacheable
-  incoming_array_index := Mux(incoming_probe,
-    (real_index.asUInt + 1).resize(CacheConfig.IndexWidth).asBits,
-    real_index)
+  incoming_array_index := Mux(incoming_probe, incoming_follow_index, real_index)
 
   /*====================================main state idle=======================================*/
 
@@ -330,7 +337,8 @@ case class ICache() extends Component {
     line_buffer0_word_meta((request_buffer_offset(3 downto 2).asUInt + 1).resize(2)),
     line_buffer1_word_meta((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))
   )
-  request_follow_vline := (request_buffer_vline.asUInt + 1).asBits
+  request_follow_vline := Mux(request_buffer_line_source === B"2'b01",
+    line_buffer0_next_vline, line_buffer1_next_vline)
   request_follow0_hit := line_buffer0_valid && (line_buffer0_vline === request_follow_vline)
   request_follow1_hit := line_buffer1_valid && (line_buffer1_vline === request_follow_vline)
   request_follow_hit := request_follow0_hit || request_follow1_hit
@@ -424,11 +432,17 @@ case class ICache() extends Component {
     when(fill_buffer0) {
       line_buffer0_valid := True
       line_buffer0_vline := fill_vline
+      line_buffer0_next_vline := (fill_vline.asUInt + 1).asBits
+      line_buffer0_next_index := (fill_vline(CacheConfig.IndexWidth - 1 downto 0).asUInt + 1).asBits
+      line_buffer0_page_last := fill_vline(7 downto 0).andR
       line_buffer0_data  := load_line_res
     }
     when(fill_buffer1) {
       line_buffer1_valid := True
       line_buffer1_vline := fill_vline
+      line_buffer1_next_vline := (fill_vline.asUInt + 1).asBits
+      line_buffer1_next_index := (fill_vline(CacheConfig.IndexWidth - 1 downto 0).asUInt + 1).asBits
+      line_buffer1_page_last := fill_vline(7 downto 0).andR
       line_buffer1_data  := load_line_res
     }
   }
@@ -550,8 +564,7 @@ case class ICache() extends Component {
   for (i <- 0 until CacheConfig.Ways; j <- 0 until CacheConfig.Banks) {
     /*===============================bank addra logic==============================*/
 
-    way_bank_addra(i)(j) := Mux(io.output.addr_ok, incoming_array_index, B(0, CacheConfig.IndexWidth bits)) | /*lookup*/
-        Mux(!io.output.addr_ok, request_buffer_index, B(0, CacheConfig.IndexWidth bits))
+    way_bank_addra(i)(j) := Mux(io.output.addr_ok, incoming_array_index, request_buffer_index)
 
     /*===============================bank we logic=================================*/
 

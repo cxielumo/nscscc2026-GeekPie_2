@@ -68,11 +68,6 @@ class MMU(tlbnum: Int = 32) extends Component {
 
   private val tlbIndexWidth = log2Up(tlbnum)
 
-  val instPageSize = Bits(6 bits)
-  val instPpn      = Bits(20 bits)
-  val dataPageSize = Bits(6 bits)
-  val dataPpn      = Bits(20 bits)
-
   val tlbWriteEnable = Bool()
   val tlbWriteIndex  = Bits(tlbIndexWidth bits)
   val tlbWriteVppn   = Bits(19 bits)
@@ -130,17 +125,17 @@ class MMU(tlbnum: Int = 32) extends Component {
   itlbEntry.io.input.fetch    := io.input.inst_fetch
   itlbEntry.io.input.vppn     := io.input.inst_vaddr(31 downto 13)
   itlbEntry.io.input.odd_page := io.input.inst_vaddr(12)
+  itlbEntry.io.input.vaddr_low := io.input.inst_vaddr(21 downto CacheConfig.TagLsb)
   itlbEntry.io.input.asid     := io.input.asid
 
   dtlbEntry.io.input.fetch    := io.input.data_fetch
   dtlbEntry.io.input.vppn     := io.input.data_vaddr(31 downto 13)
   dtlbEntry.io.input.odd_page := io.input.data_vaddr(12)
+  dtlbEntry.io.input.vaddr_low := io.input.data_vaddr(21 downto CacheConfig.TagLsb)
   dtlbEntry.io.input.asid     := io.input.asid
 
   io.output.inst_tlb_valid := itlbEntry.io.output.valid
   io.output.inst_tlb_found := itlbEntry.io.output.found
-  instPageSize            := itlbEntry.io.output.ps
-  instPpn                 := itlbEntry.io.output.ppn
   io.output.inst_tlb_v     := itlbEntry.io.output.v
   io.output.inst_tlb_d     := itlbEntry.io.output.d
   io.output.inst_tlb_mat   := itlbEntry.io.output.mat
@@ -148,8 +143,6 @@ class MMU(tlbnum: Int = 32) extends Component {
 
   io.output.data_tlb_found := dtlbEntry.io.output.found
   io.output.data_tlb_index := dtlbEntry.io.output.index
-  dataPageSize            := dtlbEntry.io.output.ps
-  dataPpn                 := dtlbEntry.io.output.ppn
   io.output.data_tlb_v     := dtlbEntry.io.output.v
   io.output.data_tlb_d     := dtlbEntry.io.output.d
   io.output.data_tlb_mat   := dtlbEntry.io.output.mat
@@ -224,11 +217,7 @@ class MMU(tlbnum: Int = 32) extends Component {
   )
   io.output.inst_tag := Mux(
     instAddrTransBuffer,
-    Mux(
-      instPageSize === B(12, 6 bits),
-      instPpn ## instPaddr(11 downto CacheConfig.TagLsb),
-      instPpn(19 downto 10) ## instPaddr(21 downto CacheConfig.TagLsb)
-    ),
+    itlbEntry.io.output.translated_tag,
     instPaddr(31 downto CacheConfig.TagLsb)
   )
 
@@ -248,11 +237,7 @@ class MMU(tlbnum: Int = 32) extends Component {
   )
   io.output.data_tag := Mux(
     io.input.data_addr_trans_en,
-    Mux(
-      dataPageSize === B(12, 6 bits),
-      dataPpn ## dataPaddr(11 downto CacheConfig.TagLsb),
-      dataPpn(19 downto 10) ## dataPaddr(21 downto CacheConfig.TagLsb)
-    ),
+    dtlbEntry.io.output.translated_tag,
     dataPaddr(31 downto CacheConfig.TagLsb)
   )
 }
