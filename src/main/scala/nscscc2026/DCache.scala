@@ -66,6 +66,28 @@ case class DCache() extends Component {
   val request_buffer_uncache_en    = Reg(Bool()) init (False)
   val request_buffer_dcacop        = Reg(Bool()) init (False)
   val request_buffer_cacop_op_mode = Reg(Bits(2 bits)) init (0)
+  val request_buffer_tlb_cancel    = Reg(Bool()) init False
+  val request_buffer_sc_cancel     = Reg(Bool()) init False
+  val request_buffer_translation_stored = Reg(Bool()) init False
+
+  // Elastic request skid entry.  The DTLB result arrives one cycle after the
+  // virtual request and is retained here until the SRAM lookup can be replayed.
+  val pending_valid         = Reg(Bool()) init False
+  val pending_op            = Reg(Bool()) init False
+  val pending_preld         = Reg(Bool()) init False
+  val pending_size          = Reg(Bits(3 bits)) init 0
+  val pending_index         = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
+  val pending_tag           = Reg(Bits(CacheConfig.TagWidth bits)) init 0
+  val pending_offset        = Reg(Bits(4 bits)) init 0
+  val pending_wstrb         = Reg(Bits(4 bits)) init 0
+  val pending_wdata         = Reg(Bits(32 bits)) init 0
+  val pending_uncache_en    = Reg(Bool()) init False
+  val pending_dcacop        = Reg(Bool()) init False
+  val pending_cacop_op_mode = Reg(Bits(2 bits)) init 0
+  val pending_tlb_cancel    = Reg(Bool()) init False
+  val pending_sc_cancel     = Reg(Bool()) init False
+  val pending_translation_wait  = Reg(Bool()) init False
+  val pending_translation_valid = Reg(Bool()) init False
 
   val miss_buffer_replace_way = Reg(Bits(CacheConfig.Ways bits)) init (0)
   val miss_buffer_ret_num     = Reg(Bits(2 bits)) // no reset in verilog
@@ -183,7 +205,16 @@ case class DCache() extends Component {
   val prefetch_merge_data_ok    = Bool()
   val prefetch_merge_rdata      = Bits(32 bits)
 
-  val cancel_req = io.input.tlb_excp_cancel_req || io.input.sc_cancel_req
+  val accepting_request      = Bool()
+  val direct_accept          = Bool()
+  val pending_accept         = Bool()
+  val replay_pending         = Bool()
+  val pending_replay_blocked = Bool()
+  val lookup_tag             = Bits(CacheConfig.TagWidth bits)
+
+  val live_cancel_req = io.input.tlb_excp_cancel_req || io.input.sc_cancel_req
+  val cancel_req = Mux(request_buffer_translation_stored && (main_state =/= main_idle),
+    request_buffer_tlb_cancel || request_buffer_sc_cancel, live_cancel_req)
   val prefetch_last_beat = miss_buffer_ret_num === B(3, 2 bits)
   // Any demand access that cannot be served by the stream buffer invalidates it.
   // Only tear down an ARMED idle buffer: while the preld itself is still being
@@ -198,35 +229,15 @@ case class DCache() extends Component {
   // main loop
   switch(main_state) {
     is(main_idle) {
-      when(req_or_inst_valid && main_idle2lookup) {
+      when(replay_pending) {
         main_state := main_lookup
-
-        request_buffer_op     := io.input.op
-        request_buffer_preld  := io.input.preld_en
-        request_buffer_size   := io.input.size
-        request_buffer_index  := io.input.index
-        request_buffer_offset := io.input.offset
-        request_buffer_wstrb  := io.input.wstrb
-        request_buffer_wdata  := io.input.wdata
-
-        request_buffer_cacop_op_mode := io.input.cacop_op_mode
-        request_buffer_dcacop        := io.input.dcacop_op_en
+      }.elsewhen(direct_accept) {
+        main_state := main_lookup
       }
     }
     is(main_lookup) {
-      when(req_or_inst_valid && main_lookup2lookup) {
+      when(direct_accept) {
         main_state := main_lookup
-
-        request_buffer_op     := io.input.op
-        request_buffer_preld  := io.input.preld_en
-        request_buffer_size   := io.input.size
-        request_buffer_index  := io.input.index
-        request_buffer_offset := io.input.offset
-        request_buffer_wstrb  := io.input.wstrb
-        request_buffer_wdata  := io.input.wdata
-
-        request_buffer_cacop_op_mode := io.input.cacop_op_mode
-        request_buffer_dcacop        := io.input.dcacop_op_en
       } elsewhen (cancel_req) {
         main_state := main_idle
       } elsewhen (request_buffer_preld && request_uncache_en) {
@@ -242,8 +253,11 @@ case class DCache() extends Component {
           main_state := main_replace
         }
 
-        request_buffer_tag           := io.input.tag
+        request_buffer_tag           := lookup_tag
         request_buffer_uncache_en    := request_uncache_en
+        request_buffer_tlb_cancel    := cancel_req && io.input.tlb_excp_cancel_req
+        request_buffer_sc_cancel     := cancel_req && io.input.sc_cancel_req
+        request_buffer_translation_stored := True
         uncache_wr_buffer            := uncache_wr
         miss_buffer_replace_way      := replace_way
         cacop_op_mode2_hit_wr_buffer := cacop_op_mode2_hit_wr
@@ -280,6 +294,62 @@ case class DCache() extends Component {
     default {
       main_state := main_idle
     }
+  }
+
+  when(direct_accept) {
+    request_buffer_op            := io.input.op
+    request_buffer_preld         := io.input.preld_en
+    request_buffer_size          := io.input.size
+    request_buffer_index         := io.input.index
+    request_buffer_offset        := io.input.offset
+    request_buffer_wstrb         := io.input.wstrb
+    request_buffer_wdata         := io.input.wdata
+    request_buffer_cacop_op_mode := io.input.cacop_op_mode
+    request_buffer_dcacop        := io.input.dcacop_op_en
+    request_buffer_translation_stored := False
+  }
+
+  when(replay_pending) {
+    request_buffer_op            := pending_op
+    request_buffer_preld         := pending_preld
+    request_buffer_size          := pending_size
+    request_buffer_index         := pending_index
+    request_buffer_tag           := Mux(pending_translation_valid, pending_tag, io.input.tag)
+    request_buffer_offset        := pending_offset
+    request_buffer_wstrb         := pending_wstrb
+    request_buffer_wdata         := pending_wdata
+    request_buffer_uncache_en    := Mux(pending_translation_valid, pending_uncache_en, io.input.uncache_en)
+    request_buffer_dcacop        := pending_dcacop
+    request_buffer_cacop_op_mode := pending_cacop_op_mode
+    request_buffer_tlb_cancel    := Mux(pending_translation_valid, pending_tlb_cancel, io.input.tlb_excp_cancel_req)
+    request_buffer_sc_cancel     := Mux(pending_translation_valid, pending_sc_cancel, io.input.sc_cancel_req)
+    request_buffer_translation_stored := True
+  }
+
+  when(pending_accept) {
+    pending_valid             := True
+    pending_op                := io.input.op
+    pending_preld             := io.input.preld_en
+    pending_size              := io.input.size
+    pending_index             := io.input.index
+    pending_offset            := io.input.offset
+    pending_wstrb             := io.input.wstrb
+    pending_wdata             := io.input.wdata
+    pending_dcacop            := io.input.dcacop_op_en
+    pending_cacop_op_mode     := io.input.cacop_op_mode
+    pending_translation_wait  := True
+    pending_translation_valid := False
+  }.elsewhen(replay_pending) {
+    pending_valid             := False
+    pending_translation_wait  := False
+    pending_translation_valid := False
+  }.elsewhen(pending_translation_wait) {
+    pending_tag               := io.input.tag
+    pending_uncache_en        := io.input.uncache_en
+    pending_tlb_cancel        := io.input.tlb_excp_cancel_req
+    pending_sc_cancel         := io.input.sc_cancel_req
+    pending_translation_wait  := False
+    pending_translation_valid := True
   }
 
   // hit write state
@@ -319,7 +389,7 @@ case class DCache() extends Component {
   main_idle2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
       !prefetch_merge_addr_ok
 
-  io.output.dcache_empty := main_state_is_idle
+  io.output.dcache_empty := main_state_is_idle && !pending_valid && !prefetch_merge_pending
   // addr_ok logic
 
   /*===================================main state lookup======================================*/
@@ -328,10 +398,11 @@ case class DCache() extends Component {
   for (i <- 0 until CacheConfig.Ways) {
     way_valid(i) := way_tagv_douta(i)(0)
     way_hit(i) := way_tagv_douta(i)(0) &&
-        (io.input.tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1)) // this signal will not maintain
+        (lookup_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1)) // this signal will not maintain
   }
 
-  cache_hit := way_hit.orR && !(io.input.uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
+  lookup_tag := Mux(request_buffer_translation_stored, request_buffer_tag, io.input.tag)
+  cache_hit := way_hit.orR && !(request_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
   // when cache inst op mode2 no hit, main state machine will still go a round. implement easy.
 
   main_lookup2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
@@ -341,14 +412,27 @@ case class DCache() extends Component {
   prefetch_refill_active := main_state_is_refill && prefetch_outstanding
   // Stream-buffer preld holds a single word: merge only a load to that exact word.
   prefetch_merge_req := io.input.valid && !io.input.op && !io.input.preld_en &&
-      !io.input.dcacop_op_en && !cancel_req &&
+      !io.input.dcacop_op_en && !live_cancel_req &&
       (io.input.vaddr(31 downto 2) === prefetch_line_vaddr)
   prefetch_merge_addr_ok := prefetch_outstanding && !prefetch_merge_pending && prefetch_merge_req &&
-      main_state_is_idle
+      main_state_is_idle && !pending_valid
 
-  addr_ok    := (main_state_is_idle && main_idle2lookup) ||
-      (main_state_is_lookup && main_lookup2lookup) || prefetch_merge_addr_ok // request can be get
+  // Capacity-based ready removes the current hit result from the EXE ready
+  // path.  A blocked request is accepted into pending and replayed in order.
+  addr_ok := prefetch_merge_addr_ok ||
+      (((main_state === main_idle) || (main_state === main_lookup)) && !pending_valid)
   io.output.addr_ok := addr_ok
+
+  accepting_request := req_or_inst_valid && addr_ok && !prefetch_merge_addr_ok
+  direct_accept := accepting_request &&
+      ((main_state_is_idle && main_idle2lookup) ||
+       (main_state_is_lookup && main_lookup2lookup && !cancel_req))
+  pending_accept := accepting_request && !direct_accept
+  pending_replay_blocked := write_state_is_full &&
+      ((write_buffer_offset(3 downto 2) === pending_offset(3 downto 2)) || pending_dcacop)
+  replay_pending := main_state_is_idle && pending_valid &&
+      (pending_translation_valid || pending_translation_wait) &&
+      !pending_replay_blocked && !prefetch_merge_pending
 
   // data select
   for (i <- 0 until CacheConfig.Ways) {
@@ -361,7 +445,8 @@ case class DCache() extends Component {
     .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits)))
     .reduce(_ | _)
 
-  request_uncache_en := io.input.uncache_en && !request_buffer_dcacop
+  request_uncache_en := Mux(request_buffer_translation_stored,
+    request_buffer_uncache_en, io.input.uncache_en) && !request_buffer_dcacop
 
   uncache_wr := request_uncache_en && request_buffer_op && !cacop_op_mode1 && !cacop_op_mode2_hit_wr
   // data_ok logic
@@ -467,7 +552,7 @@ case class DCache() extends Component {
       !(request_buffer_preld || request_buffer_dcacop)) || prefetch_merge_data_ok // when rd_req is not set, set data_ok directly.
   // rdata connect with ret_data directly. maintain one clock only
 
-  when(addr_ok && io.input.preld_en) {
+  when(accepting_request && io.input.preld_en) {
     prefetch_refill_valid := B(0, CacheConfig.Banks bits)
     prefetch_line_vaddr    := io.input.vaddr(31 downto 2)
   } elsewhen (prefetch_refill_active && !prefetch_cancel_req && io.input.ret_valid) {
@@ -548,7 +633,8 @@ case class DCache() extends Component {
     way_bank_addra(i)(j) := Mux(
       wr_match_way_bank(i)(j),
       write_buffer_index,
-      Mux(addr_ok, io.input.index, request_buffer_index)
+      Mux(direct_accept, io.input.index,
+        Mux(replay_pending, pending_index, request_buffer_index))
     )
 
     /*===============================bank we logic=================================*/
@@ -569,7 +655,8 @@ case class DCache() extends Component {
   for (i <- 0 until CacheConfig.Ways) {
     /*===============================tagv addra logic=================================*/
 
-    way_tagv_addra(i) := Mux(addr_ok, io.input.index, request_buffer_index)
+    way_tagv_addra(i) := Mux(direct_accept, io.input.index,
+      Mux(replay_pending, pending_index, request_buffer_index))
 
     /*===============================tagv ena logic=================================*/
 

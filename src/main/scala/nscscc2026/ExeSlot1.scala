@@ -8,6 +8,7 @@ case class ExeSlot1() extends Component {
 
   val io = new Bundle {
     val input = new Bundle {
+      val exe_advance = in Bool()
       val exe_slot1_alu_op = in Bits(14 bits)
       val exe_slot1_src1 = in Bits(32 bits)
       val exe_slot1_src2 = in Bits(32 bits)
@@ -31,6 +32,7 @@ case class ExeSlot1() extends Component {
   u_alu.io.input.alu_src2 := io.input.exe_slot1_src2
 
   val u_mul = Mul()
+  u_mul.io.input.enable     := io.input.exe_advance
   u_mul.io.input.mul_signed := io.input.exe_mul_div_sign
   u_mul.io.input.x          := io.input.exe_rj_value
   u_mul.io.input.y          := io.input.exe_rkd_value

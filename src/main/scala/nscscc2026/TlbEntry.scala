@@ -361,4 +361,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
 
 case class ITLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "itlb_entry", pipelineOutput = true)
 
-case class DTLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "dtlb_entry", pipelineOutput = false)
+// Register the translated DTLB result, matching the ITLB pipeline boundary.
+// The request-to-result latency stays at one cycle while the CAM/select tree is
+// removed from the DCache lookup and MEM forwarding timing path.
+case class DTLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "dtlb_entry", pipelineOutput = true)

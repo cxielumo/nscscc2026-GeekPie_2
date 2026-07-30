@@ -46,6 +46,8 @@ case class ExeToMemReg() extends Component {
       val mem_excp = in Bool()
       val mem_mem_size = in Bits(2 bits)
       val mem_mul_div_op = in Bits(4 bits)
+      val mem_div_result = in Bits(32 bits)
+      val mem_mod_result = in Bits(32 bits)
       val mem_load_op = in Bool()
       val mem_gr_we = in Bool()
       val mem_dest = in Bits(5 bits)
@@ -111,6 +113,8 @@ case class ExeToMemReg() extends Component {
       val mem_excp = out Bool()
       val mem_mem_size = out Bits(2 bits)
       val mem_mul_div_op = out Bits(4 bits)
+      val mem_div_result = out Bits(32 bits)
+      val mem_mod_result = out Bits(32 bits)
       val mem_load_op = out Bool()
       val mem_gr_we = out Bool()
       val mem_dest = out Bits(5 bits)
@@ -176,6 +180,8 @@ case class ExeToMemReg() extends Component {
   val mem_excp = Reg(Bool()) init False
   val mem_mem_size = Reg(Bits(2 bits)) init 0
   val mem_mul_div_op = Reg(Bits(4 bits)) init 0
+  val mem_div_result = Reg(Bits(32 bits)) init 0
+  val mem_mod_result = Reg(Bits(32 bits)) init 0
   val mem_load_op = Reg(Bool()) init False
   val mem_gr_we = Reg(Bool()) init False
   val mem_dest = Reg(Bits(5 bits)) init 0
@@ -246,6 +252,8 @@ case class ExeToMemReg() extends Component {
     mem_excp := io.input.mem_excp
     mem_mem_size := io.input.mem_mem_size
     mem_mul_div_op := io.input.mem_mul_div_op
+    mem_div_result := io.input.mem_div_result
+    mem_mod_result := io.input.mem_mod_result
     mem_load_op := io.input.mem_load_op
     mem_gr_we := io.input.mem_gr_we
     mem_dest := io.input.mem_dest
@@ -310,6 +318,8 @@ case class ExeToMemReg() extends Component {
   io.output.mem_excp := mem_excp
   io.output.mem_mem_size := mem_mem_size
   io.output.mem_mul_div_op := mem_mul_div_op
+  io.output.mem_div_result := mem_div_result
+  io.output.mem_mod_result := mem_mod_result
   io.output.mem_load_op := mem_load_op
   io.output.mem_gr_we := mem_gr_we
   io.output.mem_dest := mem_dest

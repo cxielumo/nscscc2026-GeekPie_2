@@ -8,6 +8,7 @@ case class Mul() extends Component {
   noIoPrefix()
   val io = new Bundle {
     val input = new Bundle {
+      val enable = in Bool()
       val mul_signed = in Bool ()
       val x = in Bits (32 bits)
       val y = in Bits (32 bits)
@@ -23,11 +24,11 @@ case class Mul() extends Component {
   val xExt = ((io.input.mul_signed & io.input.x(31)) ## io.input.x).asSInt // 33 bits
   val yExt = ((io.input.mul_signed & io.input.y(31)) ## io.input.y).asSInt // 33 bits
 
-  // Single pipeline register stage (loads only while ~reset), mirroring the
-  // SecStageBoothRes / SecStageCarry registers.
+  // Advance with the EXE-to-MEM handshake so backpressure cannot replace the
+  // product belonging to the instruction currently held in MEM.
   val secX = Reg(SInt(33 bits))
   val secY = Reg(SInt(33 bits))
-  when(!clockDomain.isResetActive) {
+  when(!clockDomain.isResetActive && io.input.enable) {
     secX := xExt
     secY := yExt
   }
@@ -36,4 +37,3 @@ case class Mul() extends Component {
   val product = secX * secY // 66 bits
   io.output.result := product(63 downto 0).asBits
 }
-

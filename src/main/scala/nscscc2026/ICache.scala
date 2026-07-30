@@ -67,20 +67,48 @@ case class ICache() extends Component {
   val request_buffer_cacop_op_mode = Reg(Bits(2 bits))  init 0
   val request_buffer_vline         = Reg(Bits(28 bits)) init 0
   val request_buffer_line_source   = Reg(Bits(2 bits)) init 0
-  val request_buffer_probe         = Reg(Bool()) init False
+  val request_buffer_tlb_cancel    = Reg(Bool()) init False
+  val request_buffer_translation_stored = Reg(Bool()) init False
+  val request_buffer_killed        = Reg(Bool()) init False
+
+  // The SRAM's synchronous read port is the AR/lookup pipeline boundary.
+  // lookup_valid advances with the metadata captured beside that read.
+  val lookup_valid = Reg(Bool()) init False
+
+  // One skid entry decouples request acceptance from the lookup result.  Its
+  // translation is captured one cycle after the virtual request, in parallel
+  // with the normal ITLB pipeline.
+  val pending_valid         = Reg(Bool()) init False
+  val pending_op            = Reg(Bool()) init False
+  val pending_index         = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
+  val pending_tag           = Reg(Bits(CacheConfig.TagWidth bits)) init 0
+  val pending_offset        = Reg(Bits(4 bits)) init 0
+  val pending_wstrb         = Reg(Bits(4 bits)) init 0
+  val pending_wdata         = Reg(Bits(32 bits)) init 0
+  val pending_uncache_en    = Reg(Bool()) init False
+  val pending_tlb_cancel    = Reg(Bool()) init False
+  val pending_vline         = Reg(Bits(28 bits)) init 0
+  val pending_translation_wait  = Reg(Bool()) init False
+  val pending_translation_valid = Reg(Bool()) init False
 
   val line_buffer0_valid = Reg(Bool()) init False
   val line_buffer0_vline = Reg(Bits(28 bits)) init 0
   val line_buffer0_next_vline = Reg(Bits(28 bits)) init 0
-  val line_buffer0_next_index = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
-  val line_buffer0_page_last = Reg(Bool()) init False
-  val line_buffer0_data  = Reg(Bits(128 bits)) init 0
+  val line_buffer0_data_banks = Vec.fill(CacheConfig.Banks)(Reg(Bits(32 bits)) init 0)
+  val line_buffer0_data = Bits(128 bits)
   val line_buffer1_valid = Reg(Bool()) init False
   val line_buffer1_vline = Reg(Bits(28 bits)) init 0
   val line_buffer1_next_vline = Reg(Bits(28 bits)) init 0
-  val line_buffer1_next_index = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
-  val line_buffer1_page_last = Reg(Bool()) init False
-  val line_buffer1_data  = Reg(Bits(128 bits)) init 0
+  val line_buffer1_data_banks = Vec.fill(CacheConfig.Banks)(Reg(Bits(32 bits)) init 0)
+  val line_buffer1_data = Bits(128 bits)
+  val line_buffer_replace_ptr = Reg(Bool()) init False
+
+  for (bank <- 0 until CacheConfig.Banks) {
+    val high = (bank + 1) * 32 - 1
+    val low = bank * 32
+    line_buffer0_data(high downto low) := line_buffer0_data_banks(bank)
+    line_buffer1_data(high downto low) := line_buffer1_data_banks(bank)
+  }
 
   val miss_buffer_replace_way = Reg(Bits(CacheConfig.Ways bits)) init 0
   val miss_buffer_ret_num     = Reg(Bits(2 bits)) // no reset in the Verilog
@@ -88,6 +116,15 @@ case class ICache() extends Component {
 
   // SRRIP replacement state: one 2-bit re-reference prediction value per line.
   val way_rrpv = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Sets)(Reg(UInt(2 bits)) init 0))
+
+  private val RamFanoutGroups = 4
+  private val WaysPerRamFanoutGroup = CacheConfig.Ways / RamFanoutGroups
+  require(CacheConfig.Ways % RamFanoutGroups == 0)
+
+  val array_read_new_request = Vec.fill(RamFanoutGroups)(Bool())
+  val array_read_addr = Vec.fill(RamFanoutGroups)(Bits(CacheConfig.IndexWidth bits))
+  val array_bank_ena = Vec.fill(RamFanoutGroups)(Bool())
+  val array_tagv_ena = Vec.fill(RamFanoutGroups)(Bool())
 
   val way_bank_addra = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bits(CacheConfig.IndexWidth bits)))
   val way_bank_dina  = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bits(32 bits)))
@@ -116,8 +153,6 @@ case class ICache() extends Component {
   val line_buffer1_word_meta = Vec.fill(CacheConfig.Banks)(Bits(FetchPredecode.Width bits))
   val load_meta = Bits(FetchPredecode.Width bits)
   val load_next_meta = Bits(FetchPredecode.Width bits)
-  val load_line_first_meta = Bits(FetchPredecode.Width bits)
-  val load_line_second_meta = Bits(FetchPredecode.Width bits)
   val request_line_meta = Bits(FetchPredecode.Width bits)
   val request_line_next_meta = Bits(FetchPredecode.Width bits)
   val request_follow_first_meta = Bits(FetchPredecode.Width bits)
@@ -162,17 +197,12 @@ case class ICache() extends Component {
   val real_tag    = Bits(CacheConfig.TagWidth bits)
   val real_index  = Bits(CacheConfig.IndexWidth bits)
 
-  val incoming_vline           = Bits(28 bits)
-  val incoming_follow_vline    = Bits(28 bits)
-  val incoming_follow_index    = Bits(CacheConfig.IndexWidth bits)
-  val incoming_line0_hit       = Bool()
-  val incoming_line1_hit       = Bool()
-  val incoming_line_source     = Bits(2 bits)
-  val incoming_follow_line_hit = Bool()
-  val incoming_page_last_line  = Bool()
-  val incoming_cacheable       = Bool()
-  val incoming_probe           = Bool()
-  val incoming_array_index     = Bits(CacheConfig.IndexWidth bits)
+  val incoming_vline       = Bits(28 bits)
+  val incoming_line0_hit   = Bool()
+  val incoming_line1_hit   = Bool()
+  val incoming_line_source = Bits(2 bits)
+  val incoming_line_source_after_fill = Bits(2 bits)
+  val incoming_cacheable   = Bool()
 
   val request_from_line_buffer = Bool()
   val request_line_data        = Bits(128 bits)
@@ -187,21 +217,38 @@ case class ICache() extends Component {
 
   val lookup_array_index   = Bits(CacheConfig.IndexWidth bits)
   val lookup_array_tag     = Bits(CacheConfig.TagWidth bits)
-  val lookup_physical_line = UInt(28 bits)
-  val probe_physical_line  = UInt(28 bits)
+  val lookup_uncache_en    = Bool()
+  val lookup_tlb_cancel    = Bool()
   val lookup_demand_hit    = Bool()
-  val cross_line_probe_hit = Bool()
   val cross_line_valid     = Bool()
   val cross_line_data      = Bits(32 bits)
   val cross_line_next_data = Bits(32 bits)
 
   val accepting_request = Bool()
-  val reserve_buffer0   = Bool()
-  val reserve_buffer1   = Bool()
+  val accepting_cacop   = Bool()
+  val direct_accept     = Bool()
+  val pending_accept    = Bool()
+  val replay_pending    = Bool()
+  val lookup_retires    = Bool()
+  val pending_line0_hit = Bool()
+  val pending_line1_hit = Bool()
+  val pending_replay_line_source = Bits(2 bits)
+  val line_buffer_invalidate = Bool()
+  val fill_select_buffer1 = Bool()
   val fill_line_buffer  = Bool()
   val fill_vline        = Bits(28 bits)
   val fill_buffer0      = Bool()
   val fill_buffer1      = Bool()
+  private val LineBufferWriteGroups = CacheConfig.Banks + 2
+  val line_buffer0_write_en = Vec.fill(LineBufferWriteGroups)(Bool())
+  val line_buffer1_write_en = Vec.fill(LineBufferWriteGroups)(Bool())
+
+  for (group <- 0 until LineBufferWriteGroups) {
+    line_buffer0_write_en(group).addAttribute("keep", "true")
+    line_buffer0_write_en(group).addAttribute("max_fanout", "32")
+    line_buffer1_write_en(group).addAttribute("keep", "true")
+    line_buffer1_write_en(group).addAttribute("max_fanout", "32")
+  }
 
   val req_or_inst_valid = Bool()
 
@@ -224,60 +271,66 @@ case class ICache() extends Component {
   // main loop
   switch(main_state) {
     is(main_idle) {
-      when(req_or_inst_valid && main_idle2lookup) {
-        main_state := Mux(io.input.icacop_op_en, main_cacop_wait, main_lookup)
-
-        request_buffer_op     := io.input.op
-        request_buffer_index  := real_index
-        request_buffer_offset := real_offset
-        request_buffer_wstrb  := io.input.wstrb
-        request_buffer_wdata  := io.input.wdata
-        request_buffer_vline  := incoming_vline
-        request_buffer_line_source := incoming_line_source
-        request_buffer_probe := incoming_probe
-
-        request_buffer_cacop_op_mode := io.input.cacop_op_mode
-        request_buffer_icacop        := io.input.icacop_op_en
+      when(replay_pending) {
+        main_state := main_lookup
+        lookup_valid := True
+      }.elsewhen(accepting_cacop) {
+        main_state := main_cacop_wait
+        lookup_valid := False
+      }.elsewhen(direct_accept) {
+        main_state := main_lookup
+        lookup_valid := True
+      }.otherwise {
+        lookup_valid := False
       }
     }
     is(main_cacop_wait) {
       main_state := main_lookup
-      request_buffer_tag := io.input.cacop_op_addr_tag
+      lookup_valid := True
+      request_buffer_tag        := io.input.cacop_op_addr_tag
+      request_buffer_uncache_en := False
+      request_buffer_tlb_cancel := False
+      request_buffer_translation_stored := True
     }
     is(main_lookup) {
-      when(req_or_inst_valid && main_lookup2lookup) {
-        main_state := main_lookup
-
-        request_buffer_op     := io.input.op
-        request_buffer_index  := real_index
-        request_buffer_offset := real_offset
-        request_buffer_wstrb  := io.input.wstrb
-        request_buffer_wdata  := io.input.wdata
-        request_buffer_vline  := incoming_vline
-        request_buffer_line_source := incoming_line_source
-        request_buffer_probe := incoming_probe
-
-        request_buffer_cacop_op_mode := io.input.cacop_op_mode
-        request_buffer_icacop        := io.input.icacop_op_en
-      }.elsewhen(io.input.tlb_excp_cancel_req) {
-        main_state := main_idle
-      }.elsewhen(!lookup_demand_hit) {
-        main_state := main_replace
-
-        request_buffer_tag        := real_tag
-        request_buffer_uncache_en := io.input.uncache_en && !request_buffer_icacop
-        miss_buffer_replace_way   := replace_way
+      when(lookup_valid) {
+        when(direct_accept) {
+          main_state   := main_lookup
+          lookup_valid := True
+        }.elsewhen(lookup_tlb_cancel) {
+          main_state   := main_idle
+          lookup_valid := False
+        }.elsewhen(!lookup_demand_hit) {
+          main_state := main_replace
+          lookup_valid := False
+          request_buffer_tag        := lookup_array_tag
+          request_buffer_uncache_en := lookup_uncache_en
+          request_buffer_tlb_cancel := lookup_tlb_cancel
+          request_buffer_translation_stored := True
+          miss_buffer_replace_way := replace_way
+        }.otherwise {
+          main_state   := main_idle
+          lookup_valid := False
+        }
       }.otherwise {
-        main_state := main_idle
+        when(direct_accept) {
+          main_state   := main_lookup
+          lookup_valid := True
+        }.otherwise {
+          main_state   := main_idle
+          lookup_valid := False
+        }
       }
     }
     is(main_replace) {
+      lookup_valid := False
       when(io.input.rd_rdy) {
         main_state := main_refill
         miss_buffer_ret_num := 0 // when get ret data, it will be sent to cpu directly.
       }
     }
     is(main_refill) {
+      lookup_valid := False
       when((io.input.ret_valid && io.input.ret_last) || !rd_req_buffer) { // when rd_req is not set, go to next state directly
         main_state := main_idle
       }.otherwise {
@@ -288,28 +341,88 @@ case class ICache() extends Component {
     }
     default {
       main_state := main_idle
+      lookup_valid := False
     }
+  }
+
+  when(direct_accept || accepting_cacop) {
+    request_buffer_op            := io.input.op
+    request_buffer_index         := real_index
+    request_buffer_offset        := real_offset
+    request_buffer_wstrb         := io.input.wstrb
+    request_buffer_wdata         := io.input.wdata
+    request_buffer_vline         := incoming_vline
+    request_buffer_line_source   := incoming_line_source_after_fill
+    request_buffer_cacop_op_mode := io.input.cacop_op_mode
+    request_buffer_icacop        := accepting_cacop
+    request_buffer_translation_stored := False
+  }
+
+  when(replay_pending) {
+    request_buffer_op            := pending_op
+    request_buffer_index         := pending_index
+    request_buffer_tag           := Mux(pending_translation_valid, pending_tag, io.input.tag)
+    request_buffer_offset        := pending_offset
+    request_buffer_wstrb         := pending_wstrb
+    request_buffer_wdata         := pending_wdata
+    request_buffer_uncache_en    := Mux(pending_translation_valid, pending_uncache_en, io.input.uncache_en)
+    request_buffer_tlb_cancel    := Mux(pending_translation_valid, pending_tlb_cancel, io.input.tlb_excp_cancel_req)
+    request_buffer_vline         := pending_vline
+    request_buffer_line_source   := pending_replay_line_source
+    request_buffer_cacop_op_mode := B(0, 2 bits)
+    request_buffer_icacop        := False
+    request_buffer_translation_stored := True
+  }
+
+  when(direct_accept || accepting_cacop || replay_pending) {
+    request_buffer_killed := False
+  }.elsewhen(io.input.buffer_flush) {
+    // The active response belongs to the pre-flush PC.  Let an outstanding
+    // refill finish, but never expose its data to the restarted IF pipeline.
+    request_buffer_killed := True
+  }
+
+  // A flush target can be accepted while an older lookup is being discarded.
+  // Preserve that newly acknowledged request; otherwise IF waits forever for
+  // data_ok from a request that was cleared in this same cycle.
+  when(pending_accept) {
+    pending_valid             := True
+    pending_op                := io.input.op
+    pending_index             := real_index
+    pending_offset            := real_offset
+    pending_wstrb             := io.input.wstrb
+    pending_wdata             := io.input.wdata
+    pending_vline             := incoming_vline
+    pending_translation_wait  := True
+    pending_translation_valid := False
+  }.elsewhen(io.input.buffer_flush) {
+    pending_valid             := False
+    pending_translation_wait  := False
+    pending_translation_valid := False
+  }.elsewhen(replay_pending) {
+    pending_valid             := False
+    pending_translation_wait  := False
+    pending_translation_valid := False
+  }.elsewhen(pending_translation_wait) {
+    pending_tag               := io.input.tag
+    pending_uncache_en        := io.input.uncache_en
+    pending_tlb_cancel        := io.input.tlb_excp_cancel_req
+    pending_translation_wait  := False
+    pending_translation_valid := True
   }
 
   real_offset := Mux(io.input.icacop_op_en, io.input.cacop_op_addr_offset, io.input.offset)
   real_index  := Mux(io.input.icacop_op_en, io.input.cacop_op_addr_index, io.input.index)
 
-  real_tag := Mux(request_buffer_icacop, request_buffer_tag, io.input.tag)
+  real_tag := Mux(request_buffer_translation_stored, request_buffer_tag, io.input.tag)
 
   incoming_vline       := io.input.vaddr(31 downto 4)
-  incoming_cacheable   := !(io.input.uncache_en || io.input.icacop_op_en)
+  // A flush invalidates both line buffers at the clock edge.  A target request
+  // accepted in that cycle must not retain a source pointing at the old data.
+  incoming_cacheable   := !(io.input.uncache_en || io.input.icacop_op_en || io.input.buffer_flush)
   incoming_line0_hit   := incoming_cacheable && line_buffer0_valid && (line_buffer0_vline === incoming_vline)
   incoming_line1_hit   := incoming_cacheable && line_buffer1_valid && (line_buffer1_vline === incoming_vline)
   incoming_line_source := Mux(incoming_line0_hit, B"2'b01", Mux(incoming_line1_hit, B"2'b10", B"2'b00"))
-  incoming_follow_vline := Mux(incoming_line0_hit, line_buffer0_next_vline, line_buffer1_next_vline)
-  incoming_follow_index := Mux(incoming_line0_hit, line_buffer0_next_index, line_buffer1_next_index)
-  incoming_follow_line_hit := incoming_line_source.orR &&
-                              ((line_buffer0_valid && (line_buffer0_vline === incoming_follow_vline)) ||
-                               (line_buffer1_valid && (line_buffer1_vline === incoming_follow_vline)))
-  incoming_page_last_line := Mux(incoming_line0_hit, line_buffer0_page_last, line_buffer1_page_last)
-  incoming_probe := incoming_line_source.orR && real_offset(3 downto 2).andR && !incoming_follow_line_hit &&
-                    !incoming_page_last_line && incoming_cacheable
-  incoming_array_index := Mux(incoming_probe, incoming_follow_index, real_index)
 
   /*====================================main state idle=======================================*/
 
@@ -317,7 +430,7 @@ case class ICache() extends Component {
 
   main_idle2lookup := True
 
-  io.output.icache_unbusy := main_state_is_idle
+  io.output.icache_unbusy := main_state_is_idle && !pending_valid
 
   /*===================================main state lookup======================================*/
 
@@ -347,14 +460,12 @@ case class ICache() extends Component {
   request_follow_second_meta := Mux(request_follow0_hit, line_buffer0_word_meta(1), line_buffer1_word_meta(1))
   request_page_last_line := request_buffer_vline(7 downto 0).andR
 
-  lookup_physical_line := (real_tag ## request_buffer_index).asUInt
-  probe_physical_line  := lookup_physical_line + 1
-  lookup_array_index := Mux(request_buffer_probe,
-    probe_physical_line(CacheConfig.IndexWidth - 1 downto 0).asBits,
-    request_buffer_index)
-  lookup_array_tag := Mux(request_buffer_probe,
-    probe_physical_line(27 downto CacheConfig.IndexWidth).asBits,
-    real_tag)
+  lookup_array_index := request_buffer_index
+  lookup_array_tag   := real_tag
+  lookup_uncache_en := Mux(request_buffer_translation_stored,
+    request_buffer_uncache_en, io.input.uncache_en) && !request_buffer_icacop
+  lookup_tlb_cancel := Mux(request_buffer_translation_stored,
+    request_buffer_tlb_cancel, io.input.tlb_excp_cancel_req) && !request_buffer_icacop
 
   // tag compare
   for (i <- 0 until CacheConfig.Ways) {
@@ -362,13 +473,31 @@ case class ICache() extends Component {
     way_hit(i) := way_tagv_douta(i)(0) &&
         (lookup_array_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1)) // this signal will not maintain
   }
-  cache_hit := way_hit.orR && !(io.input.uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
+  cache_hit := way_hit.orR && !(lookup_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
   lookup_demand_hit := request_from_line_buffer || cache_hit
   // when cache inst op mode2 no hit, main state machine will still go a round. implement easy.
 
-  main_lookup2lookup := lookup_demand_hit
+  main_lookup2lookup := lookup_demand_hit || lookup_tlb_cancel
+  lookup_retires := main_state_is_lookup && main_lookup2lookup
 
-  io.output.addr_ok := ((main_state_is_idle && main_idle2lookup) || (main_state_is_lookup && main_lookup2lookup)) && !io.input.icacop_op_en // request can be get
+  // Ready depends only on register capacity.  The pending group absorbs a
+  // request if the active lookup unexpectedly cannot retire.
+  io.output.addr_ok := ((main_state === main_idle) || (main_state === main_lookup)) &&
+      !pending_valid && !io.input.icacop_op_en
+
+  accepting_request := io.input.valid && io.output.addr_ok
+  accepting_cacop := main_state_is_idle && !pending_valid && io.input.icacop_op_en
+  direct_accept := accepting_request &&
+      ((main_state === main_idle) || lookup_retires ||
+       ((main_state === main_lookup) && !lookup_valid))
+  pending_accept := accepting_request && !direct_accept
+  replay_pending := main_state_is_idle && pending_valid &&
+      pending_translation_valid && !io.input.buffer_flush
+
+  pending_line0_hit := line_buffer0_valid && (line_buffer0_vline === pending_vline)
+  pending_line1_hit := line_buffer1_valid && (line_buffer1_vline === pending_vline)
+  pending_replay_line_source := Mux(pending_line0_hit, B"2'b01",
+    Mux(pending_line1_hit, B"2'b10", B"2'b00"))
 
   // data select
   for (i <- 0 until CacheConfig.Ways) {
@@ -393,58 +522,84 @@ case class ICache() extends Component {
   load_next_meta := (0 until CacheConfig.Ways)
     .map(i => Mux(way_hit(i), way_word_meta(i)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2)), B(0, FetchPredecode.Width bits)))
     .reduce(_ | _)
-  load_line_first_meta := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_word_meta(i)(0), B(0, FetchPredecode.Width bits)))
-    .reduce(_ | _)
-  load_line_second_meta := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_word_meta(i)(1), B(0, FetchPredecode.Width bits)))
-    .reduce(_ | _)
 
-  cross_line_probe_hit := request_buffer_probe && cache_hit
-  cross_line_valid := !request_page_last_line && (request_follow_hit || cross_line_probe_hit)
-  cross_line_data := Mux(request_follow_hit,
-    request_follow_data.subdivideIn(32 bits)(0),
-    load_line_res.subdivideIn(32 bits)(0))
-  cross_line_next_data := Mux(request_follow_hit,
-    request_follow_data.subdivideIn(32 bits)(1),
-    load_line_res.subdivideIn(32 bits)(1))
-  cross_line_meta := Mux(request_follow_hit, request_follow_first_meta, load_line_first_meta)
-  cross_line_next_meta := Mux(request_follow_hit, request_follow_second_meta, load_line_second_meta)
+  cross_line_valid := !request_page_last_line && request_follow_hit
+  cross_line_data := request_follow_data.subdivideIn(32 bits)(0)
+  cross_line_next_data := request_follow_data.subdivideIn(32 bits)(1)
+  cross_line_meta := request_follow_first_meta
+  cross_line_next_meta := request_follow_second_meta
 
-  accepting_request := req_or_inst_valid && io.output.addr_ok
-  reserve_buffer0 := (request_buffer_line_source === B"2'b01") ||
-                     (accepting_request && (incoming_line_source === B"2'b01"))
-  reserve_buffer1 := (request_buffer_line_source === B"2'b10") ||
-                     (accepting_request && (incoming_line_source === B"2'b10"))
+  line_buffer_invalidate := io.input.buffer_flush || io.input.icacop_op_en ||
+      (main_state_is_refill && io.input.ret_valid && io.input.ret_last)
   fill_line_buffer := main_state_is_lookup && cache_hit &&
-                      (!request_from_line_buffer || request_buffer_probe) &&
-                      !io.input.tlb_excp_cancel_req &&
-                      !(request_buffer_uncache_en || request_buffer_icacop)
-  fill_vline := Mux(request_buffer_probe, request_follow_vline, request_buffer_vline)
-  fill_buffer0 := fill_line_buffer && !reserve_buffer0
-  fill_buffer1 := fill_line_buffer && reserve_buffer0 && !reserve_buffer1
+                      !request_from_line_buffer &&
+                      !lookup_tlb_cancel &&
+                      !(lookup_uncache_en || request_buffer_icacop) &&
+                      !line_buffer_invalidate
+  fill_vline := request_buffer_vline
 
-  when(io.input.buffer_flush || io.input.icacop_op_en ||
-       (main_state_is_refill && io.input.ret_valid && io.input.ret_last)) {
+  // Allocation is local to the line buffers.  A same-cycle incoming request is
+  // repaired below if this fill replaces the slot that it observed.
+  fill_select_buffer1 := Mux(!line_buffer0_valid, False,
+    Mux(!line_buffer1_valid, True, line_buffer_replace_ptr))
+  fill_buffer0 := fill_line_buffer && !fill_select_buffer1
+  fill_buffer1 := fill_line_buffer && fill_select_buffer1
+
+  incoming_line_source_after_fill := incoming_line_source
+  when(fill_buffer0) {
+    when(incoming_cacheable && (incoming_vline === fill_vline)) {
+      incoming_line_source_after_fill := B"2'b01"
+    }.elsewhen(incoming_line_source === B"2'b01") {
+      incoming_line_source_after_fill := B"2'b00"
+    }
+  }
+  when(fill_buffer1) {
+    when(incoming_cacheable && (incoming_vline === fill_vline)) {
+      incoming_line_source_after_fill := B"2'b10"
+    }.elsewhen(incoming_line_source === B"2'b10") {
+      incoming_line_source_after_fill := B"2'b00"
+    }
+  }
+
+  for (group <- 0 until LineBufferWriteGroups) {
+    line_buffer0_write_en(group) := fill_line_buffer && !fill_select_buffer1
+    line_buffer1_write_en(group) := fill_line_buffer && fill_select_buffer1
+  }
+
+  when(line_buffer_invalidate) {
     line_buffer0_valid := False
     line_buffer1_valid := False
+    line_buffer_replace_ptr := False
   }.otherwise {
     when(fill_buffer0) {
       line_buffer0_valid := True
-      line_buffer0_vline := fill_vline
-      line_buffer0_next_vline := (fill_vline.asUInt + 1).asBits
-      line_buffer0_next_index := (fill_vline(CacheConfig.IndexWidth - 1 downto 0).asUInt + 1).asBits
-      line_buffer0_page_last := fill_vline(7 downto 0).andR
-      line_buffer0_data  := load_line_res
+      line_buffer_replace_ptr := True
     }
     when(fill_buffer1) {
       line_buffer1_valid := True
-      line_buffer1_vline := fill_vline
-      line_buffer1_next_vline := (fill_vline.asUInt + 1).asBits
-      line_buffer1_next_index := (fill_vline(CacheConfig.IndexWidth - 1 downto 0).asUInt + 1).asBits
-      line_buffer1_page_last := fill_vline(7 downto 0).andR
-      line_buffer1_data  := load_line_res
+      line_buffer_replace_ptr := False
     }
+  }
+
+  for (bank <- 0 until CacheConfig.Banks) {
+    when(line_buffer0_write_en(bank)) {
+      line_buffer0_data_banks(bank) := load_line_res.subdivideIn(32 bits)(bank)
+    }
+    when(line_buffer1_write_en(bank)) {
+      line_buffer1_data_banks(bank) := load_line_res.subdivideIn(32 bits)(bank)
+    }
+  }
+  when(line_buffer0_write_en(CacheConfig.Banks)) {
+    line_buffer0_vline := fill_vline
+  }
+  when(line_buffer0_write_en(CacheConfig.Banks + 1)) {
+    line_buffer0_next_vline := (fill_vline.asUInt + 1).asBits
+  }
+  when(line_buffer1_write_en(CacheConfig.Banks)) {
+    line_buffer1_vline := fill_vline
+  }
+  when(line_buffer1_write_en(CacheConfig.Banks + 1)) {
+    line_buffer1_next_vline := (fill_vline.asUInt + 1).asBits
   }
 
   /*====================================main state miss=======================================*/
@@ -475,10 +630,10 @@ case class ICache() extends Component {
       Mux(!request_buffer_icacop, normal_repl_way, B(0, CacheConfig.Ways bits))
 
   srrip_age_en := main_state_is_lookup && !request_from_line_buffer && !cache_hit && !has_invalid_way &&
-      !request_buffer_icacop && !io.input.uncache_en && !io.input.tlb_excp_cancel_req
+      !request_buffer_icacop && !lookup_uncache_en && !lookup_tlb_cancel
 
   for (i <- 0 until CacheConfig.Ways) {
-    when(main_state_is_lookup && cache_hit && !request_buffer_probe && way_hit(i) && !io.input.tlb_excp_cancel_req) {
+    when(main_state_is_lookup && cache_hit && way_hit(i) && !lookup_tlb_cancel) {
       way_rrpv(i)(lookup_array_index.asUInt) := U(0, 2 bits)
     } elsewhen (srrip_age_en) {
       way_rrpv(i)(lookup_array_index.asUInt) := current_rrpv(i) + srrip_age_delta
@@ -500,9 +655,10 @@ case class ICache() extends Component {
     request_buffer_tag ## request_buffer_index ## B"4'b0000")
 
   // write process will not block pipeline
-  io.output.data_ok := (main_state_is_lookup && (lookup_demand_hit || io.input.tlb_excp_cancel_req)) ||
+  io.output.data_ok := !io.input.buffer_flush && !request_buffer_killed &&
+      ((main_state_is_lookup && (lookup_demand_hit || lookup_tlb_cancel)) ||
       (main_state_is_refill && (io.input.ret_valid && ((miss_buffer_ret_num === request_buffer_offset(3 downto 2)) || request_buffer_uncache_en)) &&
-          !request_buffer_icacop) // when rd_req is not set, set data_ok directly.
+          !request_buffer_icacop)) // when rd_req is not set, set data_ok directly.
   // rdata connect with ret_data directly. maintain one clock only
 
   refill_data := io.input.ret_data
@@ -554,17 +710,37 @@ case class ICache() extends Component {
       Mux(request_from_line_buffer,
         !request_buffer_offset(3 downto 2).andR || cross_line_valid,
         cache_hit && !request_buffer_offset(3 downto 2).andR) &&
-      !(request_buffer_uncache_en || request_buffer_icacop)
+      !(lookup_uncache_en || request_buffer_icacop)
   io.output.rdata_next2 := cross_line_next_data
   io.output.rdata_next2_meta := cross_line_next_meta
   io.output.rdata_next2_valid := main_state_is_lookup && request_from_line_buffer &&
       request_buffer_offset(3 downto 2).andR && cross_line_valid &&
-      !(request_buffer_uncache_en || request_buffer_icacop)
+      !(lookup_uncache_en || request_buffer_icacop)
+
+  /*===============================bank addra logic==============================*/
+
+  // Replicate the address/select cone per pair of ways.  Each local copy drives
+  // eight data banks and two tag RAMs instead of one shared cone driving all RAMs.
+  for (g <- 0 until RamFanoutGroups) {
+    array_read_new_request(g) := direct_accept || accepting_cacop
+    array_read_addr(g) := Mux(array_read_new_request(g), real_index,
+      Mux(replay_pending, pending_index, request_buffer_index))
+    array_bank_ena(g) := (!(request_buffer_uncache_en || cacop_op_mode0)) ||
+                         (main_state === main_idle) || (main_state === main_lookup)
+    array_tagv_ena(g) := (!request_buffer_uncache_en) || (main_state === main_idle) ||
+                         main_state_is_cacop_wait || (main_state === main_lookup)
+
+    array_read_new_request(g).addAttribute("keep", "true")
+    array_read_new_request(g).addAttribute("max_fanout", "32")
+    array_read_addr(g).addAttribute("keep", "true")
+    array_read_addr(g).addAttribute("max_fanout", "16")
+    array_bank_ena(g).addAttribute("keep", "true")
+    array_tagv_ena(g).addAttribute("keep", "true")
+  }
 
   for (i <- 0 until CacheConfig.Ways; j <- 0 until CacheConfig.Banks) {
-    /*===============================bank addra logic==============================*/
-
-    way_bank_addra(i)(j) := Mux(io.output.addr_ok, incoming_array_index, request_buffer_index)
+    val ramGroup = i / WaysPerRamFanoutGroup
+    way_bank_addra(i)(j) := array_read_addr(ramGroup)
 
     /*===============================bank we logic=================================*/
 
@@ -577,7 +753,7 @@ case class ICache() extends Component {
 
     /*===============================bank ena logic================================*/
 
-    way_bank_ena(i)(j) := (!(request_buffer_uncache_en || cacop_op_mode0)) || main_state_is_idle || main_state_is_lookup
+    way_bank_ena(i)(j) := array_bank_ena(ramGroup)
   }
 
   for (i <- 0 until CacheConfig.Ways; j <- 0 until CacheConfig.Banks) {
@@ -590,16 +766,14 @@ case class ICache() extends Component {
   }
 
   for (i <- 0 until CacheConfig.Ways) {
+    val ramGroup = i / WaysPerRamFanoutGroup
     /*===============================tagv addra logic==============================*/
 
-    way_tagv_addra(i) := Mux(io.output.addr_ok, incoming_array_index, B(0, CacheConfig.IndexWidth bits)) |
-        Mux(io.input.icacop_op_en && (main_state_is_idle || main_state_is_lookup), real_index, B(0, CacheConfig.IndexWidth bits)) |
-        Mux(main_state_is_cacop_wait, request_buffer_index, B(0, CacheConfig.IndexWidth bits)) |
-        Mux(main_state_is_replace || main_state_is_refill, request_buffer_index, B(0, CacheConfig.IndexWidth bits))
+    way_tagv_addra(i) := array_read_addr(ramGroup)
 
     /*===============================tagv ena logic================================*/
 
-    way_tagv_ena(i) := (!request_buffer_uncache_en) || main_state_is_idle || main_state_is_cacop_wait || main_state_is_lookup
+    way_tagv_ena(i) := array_tagv_ena(ramGroup)
 
     /*===============================tagv wea logic================================*/
 
@@ -637,7 +811,7 @@ case class ICache() extends Component {
 
   main_state_is_idle    := main_state === main_idle
   main_state_is_cacop_wait := main_state === main_cacop_wait
-  main_state_is_lookup  := main_state === main_lookup
+  main_state_is_lookup  := (main_state === main_lookup) && lookup_valid
   main_state_is_replace := main_state === main_replace
   main_state_is_refill  := main_state === main_refill
 

@@ -34,6 +34,8 @@ case class IdStage() extends Component {
       val mem_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val exe_slot1_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val mem_slot1_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
+      val mem2_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
+      val mem2_slot1_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val exe_slot2_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val exe_slot2_to_rf_bus = in Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
       val exe_slot2_busy = in Bool ()
@@ -847,6 +849,16 @@ case class IdStage() extends Component {
   val mem1_forward_reg    = io.input.mem_slot1_to_id_forward_bus(36 downto 32)
   val mem1_forward_data   = io.input.mem_slot1_to_id_forward_bus(31 downto 0)
 
+  val mem2_dep_need_stall = io.input.mem2_to_id_forward_bus(38)
+  val mem2_forward_enable = io.input.mem2_to_id_forward_bus(37)
+  val mem2_forward_reg    = io.input.mem2_to_id_forward_bus(36 downto 32)
+  val mem2_forward_data   = io.input.mem2_to_id_forward_bus(31 downto 0)
+
+  val mem2_slot1_dep_need_stall = io.input.mem2_slot1_to_id_forward_bus(38)
+  val mem2_slot1_forward_enable = io.input.mem2_slot1_to_id_forward_bus(37)
+  val mem2_slot1_forward_reg    = io.input.mem2_slot1_to_id_forward_bus(36 downto 32)
+  val mem2_slot1_forward_data   = io.input.mem2_slot1_to_id_forward_bus(31 downto 0)
+
   val exe2_dep_need_stall = io.input.exe_slot2_to_id_forward_bus(38)
   val exe2_forward_enable = io.input.exe_slot2_to_id_forward_bus(37)
   val exe2_forward_reg    = io.input.exe_slot2_to_id_forward_bus(36 downto 32)
@@ -872,7 +884,11 @@ case class IdStage() extends Component {
         (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data ## rf_rdata1,
     Mux((rf_raddr1 === mem1_forward_reg) && mem1_forward_enable && inst_need_rj,
         (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data ## rf_rdata1,
-        False ## rf_rdata1 ## rf_rdata1))
+    Mux((rf_raddr1 === mem2_forward_reg) && mem2_forward_enable && inst_need_rj,
+        mem2_dep_need_stall ## mem2_forward_data ## mem2_forward_data,
+    Mux((rf_raddr1 === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && inst_need_rj,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data ## mem2_slot1_forward_data,
+        False ## rf_rdata1 ## rf_rdata1))))
     )))
   val rf1_forward_stall   = rf1_forward_cat(64)
   val rj_value            = rf1_forward_cat(63 downto 32)
@@ -889,7 +905,11 @@ case class IdStage() extends Component {
         (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data ## rf_rdata2,
     Mux((rf_raddr2 === mem1_forward_reg) && mem1_forward_enable && inst_need_rkd,
         (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data ## rf_rdata2,
-        False ## rf_rdata2 ## rf_rdata2))
+    Mux((rf_raddr2 === mem2_forward_reg) && mem2_forward_enable && inst_need_rkd,
+        mem2_dep_need_stall ## mem2_forward_data ## mem2_forward_data,
+    Mux((rf_raddr2 === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && inst_need_rkd,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data ## mem2_slot1_forward_data,
+        False ## rf_rdata2 ## rf_rdata2))))
     )))
   val rf2_forward_stall    = rf2_forward_cat(64)
   val rkd_value            = rf2_forward_cat(63 downto 32)
@@ -906,7 +926,11 @@ case class IdStage() extends Component {
         mem_dep_need_stall ## mem_forward_data,
     Mux((id1_rj === mem1_forward_reg) && mem1_forward_enable && id1_need_rj,
         mem1_dep_need_stall ## mem1_forward_data,
-        False ## rf_rdata3)))))
+    Mux((id1_rj === mem2_forward_reg) && mem2_forward_enable && id1_need_rj,
+        mem2_dep_need_stall ## mem2_forward_data,
+    Mux((id1_rj === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && id1_need_rj,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata3)))))))
   val rf3_forward_stall = rf3_forward_cat(32)
   val id1_rj_value      = rf3_forward_cat(31 downto 0)
 
@@ -921,7 +945,11 @@ case class IdStage() extends Component {
         mem_dep_need_stall ## mem_forward_data,
     Mux((id1_rkd_addr === mem1_forward_reg) && mem1_forward_enable && id1_need_rkd,
         mem1_dep_need_stall ## mem1_forward_data,
-        False ## rf_rdata4)))))
+    Mux((id1_rkd_addr === mem2_forward_reg) && mem2_forward_enable && id1_need_rkd,
+        mem2_dep_need_stall ## mem2_forward_data,
+    Mux((id1_rkd_addr === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && id1_need_rkd,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata4)))))))
   val rf4_forward_stall = rf4_forward_cat(32)
   val id1_rk_value      = rf4_forward_cat(31 downto 0)
 
@@ -1061,7 +1089,7 @@ case class IdStage() extends Component {
                          slot2_ds0_div_busy_stall || slot2_ds1_div_busy_stall ||
                          slot2_ds0_waw_stall || slot2_ds1_waw_stall ||
                          tlb_inst_stall || ibar_stall || dbar_stall) || excp
-  io.output.id_allowin     := !id_valid || id_ready_go && io.input.exe_allowin
+  io.output.id_allowin     := if_to_id_reg.io.output.id_allowin
   io.output.id_to_exe_valid := id_valid && id_ready_go && !io.input.br_flush
 
   val simple_alu = inst_add_w |
@@ -1204,7 +1232,7 @@ case class IdStage() extends Component {
   val btb_pre_error_flush = False
 
   if_to_id_reg.io.input.flush          := flush_sign
-  if_to_id_reg.io.input.id_allowin     := io.output.id_allowin
+  if_to_id_reg.io.input.id_advance     := id_ready_go && io.input.exe_allowin
   if_to_id_reg.io.input.if_to_id_valid := io.input.if_to_id_valid
   if_to_id_reg.io.input.id_slot1_valid := io.input.id_slot1_valid
   if_to_id_reg.io.input.id_btb_target  := io.input.id_btb_target

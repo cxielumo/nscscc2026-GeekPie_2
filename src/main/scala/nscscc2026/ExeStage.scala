@@ -342,8 +342,10 @@ case class ExeStage() extends Component {
   val slot1_dest = Mux(slot1_owner_lane1, exe_slot1_dest, exe_dest)
   val slot1_mul_enable = (slot1_owner_lane1 || lane0_slot1) && (slot1_mul_op(0) || slot1_mul_op(1))
   val slot1_div_enable = (lane1_slot2 || lane0_slot2) && (slot1_mul_op(2) || slot1_mul_op(3))
+  val exe_advance = Bool()
 
   val exe_slot1 = ExeSlot1()
+  exe_slot1.io.input.exe_advance := exe_advance
   exe_slot1.io.input.exe_slot1_alu_op := slot1_alu_op
   exe_slot1.io.input.exe_slot1_src1 := slot1_src1
   exe_slot1.io.input.exe_slot1_src2 := slot1_src2
@@ -481,6 +483,7 @@ case class ExeStage() extends Component {
                      !(access_mem || dcacop_inst || preld_inst)) && !tlbsrch_stall && !icacop_inst_stall) || group_excp
   val exe_allowin     = !exe_valid || exe_ready_go && io.input.mem_allowin
   val exe_to_mem_valid = exe_valid && exe_ready_go
+  exe_advance := exe_to_mem_valid && io.input.mem_allowin
 
   when(!exe_flush_sign && exe_to_mem_valid && io.input.mem_allowin) {
     div_issued := False
