@@ -211,6 +211,7 @@ case class DCache() extends Component {
   val replay_pending         = Bool()
   val pending_replay_blocked = Bool()
   val lookup_tag             = Bits(CacheConfig.TagWidth bits)
+  val lookup_read_index      = Bits(CacheConfig.IndexWidth bits)
 
   val live_cancel_req = io.input.tlb_excp_cancel_req || io.input.sc_cancel_req
   val cancel_req = Mux(request_buffer_translation_stored && (main_state =/= main_idle),
@@ -419,8 +420,7 @@ case class DCache() extends Component {
 
   // Capacity-based ready removes the current hit result from the EXE ready
   // path.  A blocked request is accepted into pending and replayed in order.
-  addr_ok := prefetch_merge_addr_ok ||
-      (((main_state === main_idle) || (main_state === main_lookup)) && !pending_valid)
+  addr_ok := ((main_state === main_idle) || (main_state === main_lookup)) && !pending_valid
   io.output.addr_ok := addr_ok
 
   accepting_request := req_or_inst_valid && addr_ok && !prefetch_merge_addr_ok
@@ -625,6 +625,12 @@ case class DCache() extends Component {
     Mux(main_state_is_lookup, load_res, B(0, 32 bits)) |
       Mux(main_state_is_refill, io.input.ret_data, B(0, 32 bits)))
 
+  // A speculative SRAM read is harmless when the active lookup later misses:
+  // state and request ownership still advance only on direct_accept.  Selecting
+  // the address from accepting_request removes cache_hit from the BRAM path.
+  lookup_read_index := Mux(accepting_request, io.input.index,
+    Mux(replay_pending, pending_index, request_buffer_index))
+
   for (i <- 0 until CacheConfig.Ways; j <- 0 until CacheConfig.Banks) {
     /*===============================bank addra logic==============================*/
 
@@ -633,8 +639,7 @@ case class DCache() extends Component {
     way_bank_addra(i)(j) := Mux(
       wr_match_way_bank(i)(j),
       write_buffer_index,
-      Mux(direct_accept, io.input.index,
-        Mux(replay_pending, pending_index, request_buffer_index))
+      lookup_read_index
     )
 
     /*===============================bank we logic=================================*/
@@ -655,8 +660,7 @@ case class DCache() extends Component {
   for (i <- 0 until CacheConfig.Ways) {
     /*===============================tagv addra logic=================================*/
 
-    way_tagv_addra(i) := Mux(direct_accept, io.input.index,
-      Mux(replay_pending, pending_index, request_buffer_index))
+    way_tagv_addra(i) := lookup_read_index
 
     /*===============================tagv ena logic=================================*/
 

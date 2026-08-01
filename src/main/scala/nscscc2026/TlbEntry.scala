@@ -101,8 +101,11 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
       lookupOddPage(bank) := io.input.odd_page
       lookupAsid(bank) := io.input.asid
       lookupVppn(bank).addAttribute("keep", "true")
+      lookupVppn(bank).addAttribute("max_fanout", "16")
       lookupOddPage(bank).addAttribute("keep", "true")
+      lookupOddPage(bank).addAttribute("max_fanout", "16")
       lookupAsid(bank).addAttribute("keep", "true")
+      lookupAsid(bank).addAttribute("max_fanout", "16")
     }
     lookupVaddrLow := io.input.vaddr_low
     lookupValid := io.input.fetch
@@ -115,8 +118,11 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
 
     for (bank <- 0 until bankCount) {
       vppn_r(bank).addAttribute("keep", "true")
+      vppn_r(bank).addAttribute("max_fanout", "16")
       odd_page_r(bank).addAttribute("keep", "true")
+      odd_page_r(bank).addAttribute("max_fanout", "16")
       asid_r(bank).addAttribute("keep", "true")
+      asid_r(bank).addAttribute("max_fanout", "16")
     }
 
     fetch_r := io.input.fetch
@@ -215,8 +221,11 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   val lookupIndex = matchIndex.asBits.resize(5)
   val lookupPs = selectBits((0 until tlbnum).map(tlb_ps(_)), 6)
   val lookupPpn = selectBits(selectedPpn, 20)
+  // Select the only page-size predicate needed by address translation directly.
+  // This removes a six-bit one-hot select plus equality comparator from the tag path.
+  val lookupPage4K = selectBool((0 until tlbnum).map(index => tlb_ps(index) === B(12, 6 bits)))
   val lookupTranslatedTag = Mux(
-    lookupPs === B(12, 6 bits),
+    lookupPage4K,
     lookupPpn ## lookupVaddrLow(1 downto 0),
     lookupPpn(19 downto 10) ## lookupVaddrLow
   )

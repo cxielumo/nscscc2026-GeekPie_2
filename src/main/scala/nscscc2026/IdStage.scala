@@ -1175,7 +1175,6 @@ case class IdStage() extends Component {
   val base_dual_issue_valid = id_valid &&
                               id_slot1_valid &&
                               id_ready_go &&
-                              io.input.exe_allowin &&
                               !io.input.br_flush &&
                               !id1_excp &&
                               !id1_dep_on_ds0 &&

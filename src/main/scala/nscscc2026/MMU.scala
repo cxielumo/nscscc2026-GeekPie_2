@@ -88,15 +88,13 @@ class MMU(tlbnum: Int = 32) extends Component {
   val tlbReadIndex = Bits(tlbIndexWidth bits)
   val instPaddrBuffer = Reg(Bits(32 bits))
   val instAddrTransBuffer = Reg(Bool())
-  val dataVaddrBuffer = Reg(Bits(32 bits))
+  // Keep the direct-address result and translation mode aligned with the
+  // registered DTLB response.
+  val dataPaddrBuffer = Reg(Bits(32 bits)) init 0
+  val dataAddrTransBuffer = Reg(Bool()) init False
   val instPaddr = Bits(32 bits)
-  val dataPaddr = Bits(32 bits)
   val pagingMode = Bool()
   val plru = TreePLRU(tlbnum)
-
-  when(io.input.data_fetch) {
-    dataVaddrBuffer := io.input.data_vaddr
-  }
 
   tlbWriteEnable := io.input.tlbfill_en || io.input.tlbwr_en
   tlbWriteIndex := (
@@ -151,7 +149,7 @@ class MMU(tlbnum: Int = 32) extends Component {
 
   plru.io.input.inst_access := instAddrTransBuffer && itlbEntry.io.output.hit
   plru.io.input.inst_index  := itlbEntry.io.output.index.asUInt.resize(tlbIndexWidth)
-  plru.io.input.data_access := io.input.data_addr_trans_en && dtlbEntry.io.output.hit
+  plru.io.input.data_access := dataAddrTransBuffer && dtlbEntry.io.output.hit
   plru.io.input.data_index  := dtlbEntry.io.output.index.asUInt.resize(tlbIndexWidth)
   plru.io.input.write_access := tlbWriteEnable
   plru.io.input.write_index  := tlbWriteIndex.asUInt
@@ -204,9 +202,24 @@ class MMU(tlbnum: Int = 32) extends Component {
     )
   )
 
+  val incomingDataPaddr = Mux(
+    pagingMode && io.input.data_dmw0_en && !io.input.cacop_op_mode_di,
+    io.input.csr_dmw0(27 downto 25) ## io.input.data_vaddr(28 downto 0),
+    Mux(
+      pagingMode && io.input.data_dmw1_en && !io.input.cacop_op_mode_di,
+      io.input.csr_dmw1(27 downto 25) ## io.input.data_vaddr(28 downto 0),
+      io.input.data_vaddr
+    )
+  )
+
   when(io.input.inst_fetch) {
     instPaddrBuffer := incomingInstPaddr
     instAddrTransBuffer := io.input.inst_addr_trans_en
+  }
+
+  when(io.input.data_fetch) {
+    dataPaddrBuffer := incomingDataPaddr
+    dataAddrTransBuffer := io.input.data_addr_trans_en
   }
 
   instPaddr := instPaddrBuffer
@@ -221,23 +234,13 @@ class MMU(tlbnum: Int = 32) extends Component {
     instPaddr(31 downto CacheConfig.TagLsb)
   )
 
-  dataPaddr := Mux(
-    pagingMode && io.input.data_dmw0_en && !io.input.cacop_op_mode_di,
-    io.input.csr_dmw0(27 downto 25) ## dataVaddrBuffer(28 downto 0),
-    Mux(
-      pagingMode && io.input.data_dmw1_en && !io.input.cacop_op_mode_di,
-      io.input.csr_dmw1(27 downto 25) ## dataVaddrBuffer(28 downto 0),
-      dataVaddrBuffer
-    )
-  )
-
   io.output.data_offset := io.input.data_vaddr(3 downto 0)
   io.output.data_index := io.input.data_vaddr(
     CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth
   )
   io.output.data_tag := Mux(
-    io.input.data_addr_trans_en,
+    dataAddrTransBuffer,
     dtlbEntry.io.output.translated_tag,
-    dataPaddr(31 downto CacheConfig.TagLsb)
+    dataPaddrBuffer(31 downto CacheConfig.TagLsb)
   )
 }

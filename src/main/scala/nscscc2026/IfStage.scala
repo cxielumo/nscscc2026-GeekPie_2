@@ -81,6 +81,7 @@ case class IfStage() extends Component {
       val fetch_pc = out Bits (32 bits)
       val fetch_en = out Bool ()
       val inst_addr = out Bits (32 bits)
+      val inst_tlb_addr = out Bits (32 bits)
       val inst_addr_trans_en = out Bool ()
       val dmw0_en = out Bool ()
       val dmw1_en = out Bool ()
@@ -209,13 +210,48 @@ case class IfStage() extends Component {
                          (br_target_inst_req_state =/= br_target_inst_req_wait_br_target) &&
                          (flush_inst_req_state =/= flush_inst_req_full)
 
-  // nextpc mux (priority-encoded, matches the Verilog ?: chain)
-  val nextpc = Mux(flush_inst_req_state === flush_inst_req_full, flush_inst_req_buffer,
-               Mux(io.input.excp_flush, excp_entry,
-               Mux(io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush, inst_flush_pc,
-               Mux(btb_pre_error_flush, btb_pre_error_flush_target,
-               Mux(br_target_inst_req_state === br_target_inst_req_wait_br_target, br_target_inst_req_buffer,
-               Mux(fetch_btb_target, btb_ret_pc_t, seq_pc))))))
+  // Preserve the priority of the original mux while keeping PC data out of a
+  // six-level cascade on the ICache-response-to-ITLB feedback path.
+  val flushReqActive = flush_inst_req_state === flush_inst_req_full
+  val pipeEntryActive = io.input.ertn_flush || io.input.refetch_flush ||
+    io.input.icacop_flush || io.input.idle_flush
+  val brTargetReqActive = br_target_inst_req_state === br_target_inst_req_wait_br_target
+  val selectExcpEntry = !flushReqActive && io.input.excp_flush
+  val selectPipeEntry = !flushReqActive && !io.input.excp_flush && pipeEntryActive
+  val selectBtbRecovery = !flushReqActive && !io.input.excp_flush && !pipeEntryActive &&
+    btb_pre_error_flush
+  val selectBufferedBranch = !flushReqActive && !io.input.excp_flush && !pipeEntryActive &&
+    !btb_pre_error_flush && brTargetReqActive
+  val selectBtbTarget = !flushReqActive && !io.input.excp_flush && !pipeEntryActive &&
+    !btb_pre_error_flush && !brTargetReqActive && fetch_btb_target
+  val selectSequential = !flushReqActive && !io.input.excp_flush && !pipeEntryActive &&
+    !btb_pre_error_flush && !brTargetReqActive && !fetch_btb_target
+
+  val nextpc = Tools.balancedBitsOr(Seq(
+    Mux(flushReqActive, flush_inst_req_buffer, B(0, 32 bits)),
+    Mux(selectExcpEntry, excp_entry, B(0, 32 bits)),
+    Mux(selectPipeEntry, inst_flush_pc, B(0, 32 bits)),
+    Mux(selectBtbRecovery, btb_pre_error_flush_target, B(0, 32 bits)),
+    Mux(selectBufferedBranch, br_target_inst_req_buffer, B(0, 32 bits)),
+    Mux(selectBtbTarget, btb_ret_pc_t, B(0, 32 bits)),
+    Mux(selectSequential, seq_pc, B(0, 32 bits))
+  ))
+  // Keep an independent copy for the MMU/ITLB request. It is value-equivalent
+  // to nextpc but avoids sharing one long physical net with the cache, PFS,
+  // and BTB consumers.
+  val nextpcTlb = Tools.balancedBitsOr(Seq(
+    Mux(flushReqActive, flush_inst_req_buffer, B(0, 32 bits)),
+    Mux(selectExcpEntry, excp_entry, B(0, 32 bits)),
+    Mux(selectPipeEntry, inst_flush_pc, B(0, 32 bits)),
+    Mux(selectBtbRecovery, btb_pre_error_flush_target, B(0, 32 bits)),
+    Mux(selectBufferedBranch, br_target_inst_req_buffer, B(0, 32 bits)),
+    Mux(selectBtbTarget, btb_ret_pc_t, B(0, 32 bits)),
+    Mux(selectSequential, seq_pc, B(0, 32 bits))
+  ))
+  nextpc.addAttribute("keep", "true")
+  nextpc.addAttribute("max_fanout", "16")
+  nextpcTlb.addAttribute("keep", "true")
+  nextpcTlb.addAttribute("max_fanout", "16")
 
   // pre-IF exceptions
   val pfs_excp_adef = nextpc(0) || nextpc(1) // word align
@@ -273,6 +309,7 @@ case class IfStage() extends Component {
   io.output.inst_op             := False
   io.output.inst_wstrb          := B(0, 4 bits)
   io.output.inst_addr           := nextpc // nextpc
+  io.output.inst_tlb_addr       := nextpcTlb
   io.output.inst_wdata          := B(0, 32 bits)
   io.output.inst_uncache_en     := inst_uncache_en
   io.output.tlb_excp_cancel_req := tlb_excp_cancel_req

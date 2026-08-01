@@ -366,39 +366,33 @@ case class WbStage() extends Component {
 
   // exception have priority, only one exception is valid
   // packed as {csr_ecode, va_error, bad_va, csr_esubcode, excp_tlbrefill, excp_tlb, excp_tlb_vppn}
-  val excp_pack = Bits(69 bits)
-  excp_pack := B(0, 69 bits)
-  when(effective_excp_num(0)) {
-    excp_pack := B(CpuDefs.ECODE_INT, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (effective_excp_num(1)) {
-    excp_pack := B(CpuDefs.ECODE_ADEF, 6 bits) ## wb_valid ## effective_excp_pc ## B(CpuDefs.ESUBCODE_ADEF, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (effective_excp_num(2)) {
-    excp_pack := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_excp_pc(31 downto 13)
-  } elsewhen (effective_excp_num(3)) {
-    excp_pack := B(CpuDefs.ECODE_PIF, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
-  } elsewhen (effective_excp_num(4)) {
-    excp_pack := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
-  } elsewhen (effective_excp_num(5)) {
-    excp_pack := B(CpuDefs.ECODE_SYS, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (effective_excp_num(6)) {
-    excp_pack := B(CpuDefs.ECODE_BRK, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (effective_excp_num(7)) {
-    excp_pack := B(CpuDefs.ECODE_INE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (effective_excp_num(8)) { // close ipe excp now
-    excp_pack := B(CpuDefs.ECODE_IPE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (effective_excp_num(9)) {
-    excp_pack := B(CpuDefs.ECODE_ALE, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  } elsewhen (effective_excp_num(11)) {
-    excp_pack := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_error_va(31 downto 13)
-  } elsewhen (effective_excp_num(12)) {
-    excp_pack := B(CpuDefs.ECODE_PME, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
-  } elsewhen (effective_excp_num(13)) {
-    excp_pack := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
-  } elsewhen (effective_excp_num(14)) {
-    excp_pack := B(CpuDefs.ECODE_PIS, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
-  } elsewhen (effective_excp_num(15)) {
-    excp_pack := B(CpuDefs.ECODE_PIL, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
-  }
+  val excp_pack_by_cause = Vec.fill(16)(Bits(69 bits))
+  excp_pack_by_cause(0) := B(CpuDefs.ECODE_INT, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(1) := B(CpuDefs.ECODE_ADEF, 6 bits) ## wb_valid ## effective_excp_pc ## B(CpuDefs.ESUBCODE_ADEF, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(2) := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_excp_pc(31 downto 13)
+  excp_pack_by_cause(3) := B(CpuDefs.ECODE_PIF, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
+  excp_pack_by_cause(4) := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
+  excp_pack_by_cause(5) := B(CpuDefs.ECODE_SYS, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(6) := B(CpuDefs.ECODE_BRK, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(7) := B(CpuDefs.ECODE_INE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(8) := B(CpuDefs.ECODE_IPE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(9) := B(CpuDefs.ECODE_ALE, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(10) := B(0, 69 bits)
+  excp_pack_by_cause(11) := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(12) := B(CpuDefs.ECODE_PME, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(13) := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(14) := B(CpuDefs.ECODE_PIS, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(15) := B(CpuDefs.ECODE_PIL, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+
+  val excp_pack_terms = Vec.fill(16)(Bits(69 bits))
+  val excp_pack_l1 = Vec.fill(8)(Bits(69 bits))
+  val excp_pack_l2 = Vec.fill(4)(Bits(69 bits))
+  val excp_pack_l3 = Vec.fill(2)(Bits(69 bits))
+  for (i <- 0 until 16) excp_pack_terms(i) := Mux(effective_excp_num(i), excp_pack_by_cause(i), B(0, 69 bits))
+  for (i <- 0 until 8) excp_pack_l1(i) := excp_pack_terms(2 * i) | excp_pack_terms(2 * i + 1)
+  for (i <- 0 until 4) excp_pack_l2(i) := excp_pack_l1(2 * i) | excp_pack_l1(2 * i + 1)
+  for (i <- 0 until 2) excp_pack_l3(i) := excp_pack_l2(2 * i) | excp_pack_l2(2 * i + 1)
+  val excp_pack = excp_pack_l3(0) | excp_pack_l3(1)
 
   io.output.csr_ecode      := excp_pack(68 downto 63)
   io.output.va_error       := excp_pack(62)

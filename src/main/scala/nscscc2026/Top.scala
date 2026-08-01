@@ -501,18 +501,32 @@ case class Top() extends Component {
 
     // ---------------------------------------------------------- addr trans
     val addrTransConnect = new Area {
+      // The MMU data request is sourced from EXE, while the MEM-stage mode
+      // signals are already one instruction older.  Derive the translation
+      // context from the EXE address so it can be captured with data_fetch.
+      val dataPgMode = !u_csr.io.output.da_out && u_csr.io.output.pg_out
+      val dataDmw0En = ((u_csr.io.output.dmw0_out(0) && u_csr.io.output.plv_out === B(0, 2 bits)) ||
+        (u_csr.io.output.dmw0_out(3) && u_csr.io.output.plv_out === B(3, 2 bits))) &&
+        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw0_out(31 downto 29)) && dataPgMode
+      val dataDmw1En = ((u_csr.io.output.dmw1_out(0) && u_csr.io.output.plv_out === B(0, 2 bits)) ||
+        (u_csr.io.output.dmw1_out(3) && u_csr.io.output.plv_out === B(3, 2 bits))) &&
+        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw1_out(31 downto 29)) && dataPgMode
+      val dataCacopOpModeDi = (exe_stage.io.output.dcacop_op_en || exe_stage.io.output.icacop_op_en) &&
+        ((exe_stage.io.output.cacop_op_mode === B(0, 2 bits)) ||
+          (exe_stage.io.output.cacop_op_mode === B(1, 2 bits)))
+
       addr_trans.io.input.asid               := u_csr.io.output.asid_out
       addr_trans.io.input.inst_addr_trans_en := if_stage.io.output.inst_addr_trans_en
-      addr_trans.io.input.data_addr_trans_en := mem_stage.io.output.data_addr_trans_en
+      addr_trans.io.input.data_addr_trans_en := dataPgMode && !dataDmw0En && !dataDmw1En && !dataCacopOpModeDi
       addr_trans.io.input.inst_fetch         := if_stage.io.output.fetch_en
-      addr_trans.io.input.inst_vaddr         := if_stage.io.output.inst_addr
+      addr_trans.io.input.inst_vaddr         := if_stage.io.output.inst_tlb_addr
       addr_trans.io.input.inst_dmw0_en       := if_stage.io.output.dmw0_en
       addr_trans.io.input.inst_dmw1_en       := if_stage.io.output.dmw1_en
       addr_trans.io.input.data_fetch         := exe_stage.io.output.data_fetch
       addr_trans.io.input.data_vaddr         := exe_stage.io.output.data_addr
-      addr_trans.io.input.data_dmw0_en       := mem_stage.io.output.dmw0_en
-      addr_trans.io.input.data_dmw1_en       := mem_stage.io.output.dmw1_en
-      addr_trans.io.input.cacop_op_mode_di   := mem_stage.io.output.cacop_op_mode_di
+      addr_trans.io.input.data_dmw0_en       := dataDmw0En
+      addr_trans.io.input.data_dmw1_en       := dataDmw1En
+      addr_trans.io.input.cacop_op_mode_di   := dataCacopOpModeDi
       addr_trans.io.input.tlbfill_en         := wb_stage.io.output.tlbfill_en
       addr_trans.io.input.tlbwr_en           := wb_stage.io.output.tlbwr_en
       addr_trans.io.input.tlbehi_in          := u_csr.io.output.tlbehi_out

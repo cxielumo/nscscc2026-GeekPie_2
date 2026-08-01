@@ -140,7 +140,27 @@ case class ICache() extends Component {
 
   val way_hit   = Bits(CacheConfig.Ways bits)
   val way_valid = Bits(CacheConfig.Ways bits)
+  // Keep one tag-compare result beside each 32-bit data bank.  A single
+  // way_hit bit otherwise drives the complete 128-bit line selector and is
+  // difficult for implementation to place without a long, high-fanout net.
+  val line_data_way_hit = Vec.fill(CacheConfig.Banks)(Bits(CacheConfig.Ways bits))
+  // Metadata feeds the IF predecode feedback path. Keep separate local
+  // selects for its low/high slices and both response words.
+  val meta_way_hit      = Vec.fill(2)(Bits(CacheConfig.Ways bits))
+  val next_meta_way_hit = Vec.fill(2)(Bits(CacheConfig.Ways bits))
   val cache_hit = Bool()
+
+  way_hit.addAttribute("max_fanout", "16")
+  for (bank <- 0 until CacheConfig.Banks) {
+    line_data_way_hit(bank).addAttribute("keep", "true")
+    line_data_way_hit(bank).addAttribute("max_fanout", "16")
+  }
+  for (group <- 0 until 2) {
+    meta_way_hit(group).addAttribute("keep", "true")
+    meta_way_hit(group).addAttribute("max_fanout", "16")
+    next_meta_way_hit(group).addAttribute("keep", "true")
+    next_meta_way_hit(group).addAttribute("max_fanout", "16")
+  }
 
   val way_load_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
   val way_load_next_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
@@ -472,6 +492,16 @@ case class ICache() extends Component {
     way_valid(i) := way_tagv_douta(i)(0)
     way_hit(i) := way_tagv_douta(i)(0) &&
         (lookup_array_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1)) // this signal will not maintain
+    for (bank <- 0 until CacheConfig.Banks) {
+      line_data_way_hit(bank)(i) := way_tagv_douta(i)(0) &&
+        (lookup_array_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1))
+    }
+    for (group <- 0 until 2) {
+      meta_way_hit(group)(i) := way_tagv_douta(i)(0) &&
+        (lookup_array_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1))
+      next_meta_way_hit(group)(i) := way_tagv_douta(i)(0) &&
+        (lookup_array_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1))
+    }
   }
   cache_hit := way_hit.orR && !(lookup_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
   lookup_demand_hit := request_from_line_buffer || cache_hit
@@ -507,21 +537,36 @@ case class ICache() extends Component {
     way_load_next_word(i) := way_data(i).subdivideIn(32 bits)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))
   }
 
-  load_res := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits)))
-    .reduce(_ | _)
-  load_next_res := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_load_next_word(i), B(0, 32 bits)))
-    .reduce(_ | _)
-  load_line_res := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_data(i), B(0, 128 bits)))
-    .reduce(_ | _)
-  load_meta := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_word_meta(i)(request_buffer_offset(3 downto 2).asUInt), B(0, FetchPredecode.Width bits)))
-    .reduce(_ | _)
-  load_next_meta := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_word_meta(i)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2)), B(0, FetchPredecode.Width bits)))
-    .reduce(_ | _)
+  load_res := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+    .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits))))
+  load_next_res := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+    .map(i => Mux(way_hit(i), way_load_next_word(i), B(0, 32 bits))))
+  val load_line_bank_res = Vec(Bits(32 bits), CacheConfig.Banks)
+  for (bank <- 0 until CacheConfig.Banks) {
+    load_line_bank_res(bank) := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+      .map(i => Mux(line_data_way_hit(bank)(i), way_bank_douta(i)(bank), B(0, 32 bits))))
+  }
+  load_line_res := load_line_bank_res.reverse.reduce(_ ## _)
+  val load_meta_low = Bits(12 bits)
+  val load_meta_high = Bits(11 bits)
+  val load_next_meta_low = Bits(12 bits)
+  val load_next_meta_high = Bits(11 bits)
+  load_meta_low := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+    .map(i => Mux(meta_way_hit(0)(i),
+      way_word_meta(i)(request_buffer_offset(3 downto 2).asUInt)(11 downto 0), B(0, 12 bits))))
+  load_meta_high := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+    .map(i => Mux(meta_way_hit(1)(i),
+      way_word_meta(i)(request_buffer_offset(3 downto 2).asUInt)(22 downto 12), B(0, 11 bits))))
+  load_next_meta_low := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+    .map(i => Mux(next_meta_way_hit(0)(i),
+      way_word_meta(i)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))(11 downto 0),
+      B(0, 12 bits))))
+  load_next_meta_high := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+    .map(i => Mux(next_meta_way_hit(1)(i),
+      way_word_meta(i)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))(22 downto 12),
+      B(0, 11 bits))))
+  load_meta := load_meta_high ## load_meta_low
+  load_next_meta := load_next_meta_high ## load_next_meta_low
 
   cross_line_valid := !request_page_last_line && request_follow_hit
   cross_line_data := request_follow_data.subdivideIn(32 bits)(0)

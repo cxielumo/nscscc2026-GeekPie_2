@@ -255,6 +255,7 @@ case class MemStage() extends Component {
   val mem_slot1_excp_num = exe_to_mem_reg.io.output.mem_slot1_excp_num
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
+  val data_miss_buff   = Reg(Bool()) init False
 
   // ---------------------------------------------------------- combinational
   val lane0_access_mem = mem_store_op || mem_load_op
@@ -370,7 +371,9 @@ case class MemStage() extends Component {
   // ready/allow. MEM2 is an elastic result stage between cache lookup and WB.
   val mem2_valid        = mem_to_mem2_reg.io.output.wb_valid
   val mem2_allowin      = !mem2_valid || io.input.wb_allowin
-  val mem_ready_go      = (io.input.data_data_ok || data_buff_enable) || !access_mem || excp || lane1_excp || sc_cancel_req
+  val data_response_expected = mem_valid && access_mem && !excp && !lane1_excp && !sc_cancel_req
+  val live_data_response = io.input.data_data_ok && data_response_expected
+  val mem_ready_go      = live_data_response || data_buff_enable || !access_mem || excp || lane1_excp || sc_cancel_req
   val mem_allowin       = !mem_valid || mem_ready_go && mem2_allowin
   val mem_to_mem2_valid = mem_valid && mem_ready_go
   val dep_need_stall    = mem_load_op
@@ -403,7 +406,7 @@ case class MemStage() extends Component {
   mem_to_mem2_reg.io.input.wb_idle          := mem_idle
   mem_to_mem2_reg.io.input.wb_br_pre_error  := mem_br_pre_error
   mem_to_mem2_reg.io.input.wb_br_pre        := mem_br_pre
-  mem_to_mem2_reg.io.input.wb_dcache_miss   := io.input.dcache_miss
+  mem_to_mem2_reg.io.input.wb_dcache_miss   := Mux(data_buff_enable, data_miss_buff, io.input.dcache_miss)
   mem_to_mem2_reg.io.input.wb_access_mem    := lane0_access_mem
   mem_to_mem2_reg.io.input.wb_icache_miss   := mem_icache_miss
   mem_to_mem2_reg.io.input.wb_br_inst       := mem_br_inst
@@ -619,12 +622,24 @@ case class MemStage() extends Component {
   exe_to_mem_reg.io.input.mem_slot1_excp := io.input.mem_slot1_excp
   exe_to_mem_reg.io.input.mem_slot1_excp_num := io.input.mem_slot1_excp_num
 
-  when((mem_ready_go && mem2_allowin) || flush_sign) {
+  val data_response_consumed = mem_valid && access_mem && mem_ready_go && mem2_allowin
+
+  when(flush_sign) {
     data_rd_buff     := B(0, 32 bits)
     data_buff_enable := False
-  } elsewhen (io.input.data_data_ok && !mem2_allowin) {
-    data_rd_buff     := io.input.data_rdata
-    data_buff_enable := True
+    data_miss_buff   := False
+  } otherwise {
+    when(data_buff_enable && data_response_consumed) {
+      data_buff_enable := False
+      data_miss_buff   := False
+    }
+    // The normal hit/refill response falls through to MEM2 in this cycle.  Only
+    // retain it when MEM2 is backpressured and cannot capture the result.
+    when(live_data_response && !data_buff_enable && !mem2_allowin) {
+      data_rd_buff     := io.input.data_rdata
+      data_buff_enable := True
+      data_miss_buff   := io.input.dcache_miss
+    }
   }
 
   val mem2_tlb_inst_stall = (mem_to_mem2_reg.io.output.wb_tlbsrch ||
