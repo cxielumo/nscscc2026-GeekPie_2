@@ -358,7 +358,8 @@ case class MemStage() extends Component {
   val exe_to_mem_ready = exe_to_mem_capacity_ready &&
     (!io.input.exe_to_mem_valid || io.input.exe_to_mem_resource_ready)
   val exe_to_mem_fire = io.input.exe_to_mem_valid && exe_to_mem_ready
-  val dep_need_stall    = mem_load_op
+  val load_forward_ready = mem_load_op && (live_data_response || data_buff_enable)
+  val dep_need_stall = mem_load_op && !load_forward_ready
 
   val mem_flush = (excp | lane1_excp | mem_ertn | (mem_csr_we | (mem_ll_w | mem_sc_w) & !excp) | mem_refetch | mem_idle) & mem_valid
 
@@ -453,10 +454,11 @@ case class MemStage() extends Component {
   io.output.wb_pc              := mem_to_mem2_reg.io.output.wb_pc
 
   // ---------------------------------------------------- mem_to_id_forward_bus
+  val mem_forward_result = Mux(load_forward_ready, mem_result, mem_non_load_forward_result)
   io.output.mem_to_id_forward_bus := dep_need_stall ##  // 38:38
       forward_enable ##  // 37:37
       mem_dest        ##  // 36:32
-      mem_non_load_forward_result // 31:0
+      mem_forward_result // 31:0
 
   val mem_slot1_final_result =
     Mux(mem_slot1_load_op, mem_result, B(0, 32 bits)) |
@@ -475,9 +477,11 @@ case class MemStage() extends Component {
 
   val mem_slot1_dest_zero = mem_slot1_dest === B"5'b00000"
   val mem_slot1_forward_enable = mem_slot1_gr_we && !mem_slot1_dest_zero && mem_slot1_valid && mem_valid && !lane1_excp
-  val mem_slot1_dep_need_stall = mem_slot1_load_op
+  val mem_slot1_load_forward_ready = mem_slot1_load_op && (live_data_response || data_buff_enable)
+  val mem_slot1_dep_need_stall = mem_slot1_load_op && !mem_slot1_load_forward_ready
+  val mem_slot1_forward_result = Mux(mem_slot1_load_forward_ready, mem_result, mem_slot1_non_load_forward_result)
   io.output.mem_slot1_to_id_forward_bus := mem_slot1_dep_need_stall ## mem_slot1_forward_enable ##
-    mem_slot1_dest ## mem_slot1_non_load_forward_result
+    mem_slot1_dest ## mem_slot1_forward_result
 
   mem_to_mem2_reg.io.input.wb_slot1_valid      := mem_slot1_valid
   mem_to_mem2_reg.io.input.wb_slot1_gr_we      := mem_slot1_gr_we
