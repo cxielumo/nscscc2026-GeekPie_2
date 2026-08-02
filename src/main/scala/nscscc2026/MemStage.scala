@@ -8,8 +8,9 @@ case class MemStage() extends Component {
 
   val io = new Bundle {
     val input = new Bundle {
-      val wb_allowin = in Bool()
+      val mem_to_wb_ready = in Bool()
       val exe_to_mem_valid = in Bool()
+      val exe_to_mem_resource_ready = in Bool()
       val mem_csr_data = in Bits(32 bits)
       val mem_csr_rstat_en = in Bool()
       val mem_st_data = in Bits(32 bits)
@@ -95,7 +96,8 @@ case class MemStage() extends Component {
     }
 
     val output = new Bundle {
-      val mem_allowin = out Bool()
+      val exe_to_mem_ready = out Bool()
+      val exe_to_mem_capacity_ready = out Bool()
       val mem_to_wb_valid = out Bool()
       val wb_csr_data = out Bits(32 bits)
       val wb_csr_rstat_en = out Bool()
@@ -344,14 +346,18 @@ case class MemStage() extends Component {
 
   val tlb_excp_cancel_req = excp_tlbr || excp_pil || excp_pis || excp_ppi || excp_pme
 
-  // ready/allow. MEM2 is an elastic result stage between cache lookup and WB.
+  // MEM2 is an elastic result stage between cache lookup and WB.
   val mem2_valid        = mem_to_mem2_reg.io.output.wb_valid
-  val mem2_allowin      = !mem2_valid || io.input.wb_allowin
+  val mem_to_mem2_ready = !mem2_valid || io.input.mem_to_wb_ready
   val data_response_expected = mem_valid && access_mem && !excp && !lane1_excp && !sc_cancel_req
   val live_data_response = io.input.data_data_ok && data_response_expected
-  val mem_ready_go      = live_data_response || data_buff_enable || !access_mem || excp || lane1_excp || sc_cancel_req
-  val mem_allowin       = !mem_valid || mem_ready_go && mem2_allowin
-  val mem_to_mem2_valid = mem_valid && mem_ready_go
+  val mem_payload_ready = live_data_response || data_buff_enable || !access_mem || excp || lane1_excp || sc_cancel_req
+  val mem_to_mem2_valid = mem_valid && mem_payload_ready
+  val mem_to_mem2_fire = mem_to_mem2_valid && mem_to_mem2_ready
+  val exe_to_mem_capacity_ready = !mem_valid || mem_to_mem2_fire
+  val exe_to_mem_ready = exe_to_mem_capacity_ready &&
+    (!io.input.exe_to_mem_valid || io.input.exe_to_mem_resource_ready)
+  val exe_to_mem_fire = io.input.exe_to_mem_valid && exe_to_mem_ready
   val dep_need_stall    = mem_load_op
 
   val mem_flush = (excp | lane1_excp | mem_ertn | (mem_csr_we | (mem_ll_w | mem_sc_w) & !excp) | mem_refetch | mem_idle) & mem_valid
@@ -365,8 +371,8 @@ case class MemStage() extends Component {
 
   // ---------------------------------------------------------- MEM1 -> MEM2 fields
   mem_to_mem2_reg.io.input.flush            := flush_sign
-  mem_to_mem2_reg.io.input.wb_allowin       := mem2_allowin
-  mem_to_mem2_reg.io.input.mem_to_wb_valid  := mem_to_mem2_valid
+  mem_to_mem2_reg.io.input.input_ready       := mem_to_mem2_ready
+  mem_to_mem2_reg.io.input.input_valid       := mem_to_mem2_valid
   mem_to_mem2_reg.io.input.wb_csr_data      := mem_csr_data
   mem_to_mem2_reg.io.input.wb_csr_rstat_en  := mem_csr_rstat_en
   mem_to_mem2_reg.io.input.wb_st_data       := mem_st_data
@@ -520,8 +526,10 @@ case class MemStage() extends Component {
 
   // -------------------------------------------------------------- registers
   exe_to_mem_reg.io.input.flush            := flush_sign
-  exe_to_mem_reg.io.input.mem_allowin      := mem_allowin
-  exe_to_mem_reg.io.input.exe_to_mem_valid := io.input.exe_to_mem_valid
+  // MEM1 may drain even when the next EXE operation is waiting for a Cache
+  // resource. Capture a replacement only when the full channel transfer fires.
+  exe_to_mem_reg.io.input.storage_ready := exe_to_mem_capacity_ready
+  exe_to_mem_reg.io.input.transfer_fire := exe_to_mem_fire
   exe_to_mem_reg.io.input.mem_csr_data := io.input.mem_csr_data
   exe_to_mem_reg.io.input.mem_csr_rstat_en := io.input.mem_csr_rstat_en
   exe_to_mem_reg.io.input.mem_st_data := io.input.mem_st_data
@@ -581,7 +589,7 @@ case class MemStage() extends Component {
   exe_to_mem_reg.io.input.mem_slot1_excp := io.input.mem_slot1_excp
   exe_to_mem_reg.io.input.mem_slot1_excp_num := io.input.mem_slot1_excp_num
 
-  val data_response_consumed = mem_valid && access_mem && mem_ready_go && mem2_allowin
+  val data_response_consumed = mem_valid && access_mem && mem_payload_ready && mem_to_mem2_ready
 
   when(flush_sign) {
     data_rd_buff     := B(0, 32 bits)
@@ -592,7 +600,7 @@ case class MemStage() extends Component {
     }
     // The normal hit/refill response falls through to MEM2 in this cycle.  Only
     // retain it when MEM2 is backpressured and cannot capture the result.
-    when(live_data_response && !data_buff_enable && !mem2_allowin) {
+    when(live_data_response && !data_buff_enable && !mem_to_mem2_ready) {
       data_rd_buff     := io.input.data_rdata
       data_buff_enable := True
     }
@@ -610,7 +618,8 @@ case class MemStage() extends Component {
     mem_to_mem2_reg.io.output.wb_refetch || mem_to_mem2_reg.io.output.wb_idle) && mem2_valid
 
   // ------------------------------------------------------------ io outputs
-  io.output.mem_allowin          := mem_allowin
+  io.output.exe_to_mem_ready          := exe_to_mem_ready
+  io.output.exe_to_mem_capacity_ready := exe_to_mem_capacity_ready
   io.output.mem_to_wb_valid      := mem2_valid
   io.output.mem_to_id_valid      := mem_valid || mem2_valid
   io.output.tlb_inst_stall       := ((mem_tlbsrch || mem_tlbrd) && mem_valid) || mem2_tlb_inst_stall

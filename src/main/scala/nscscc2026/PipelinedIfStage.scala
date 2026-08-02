@@ -31,7 +31,7 @@ case class PipelinedIfStage() extends Component {
 
   val io = new Bundle {
     val input = new Bundle {
-      val id_allowin = in Bool()
+      val if_to_id_ready = in Bool()
       val br_bus = in Bits(CpuDefs.BR_BUS_WD bits)
       val excp_flush = in Bool()
       val ertn_flush = in Bool()
@@ -250,8 +250,8 @@ case class PipelinedIfStage() extends Component {
     visibleResponse := responseHead
   }
 
-  val responsePop = storedResponseValid && io.input.id_allowin
-  val responseBypass = directResponseValid && io.input.id_allowin
+  val responsePop = storedResponseValid && io.input.if_to_id_ready
+  val responseBypass = directResponseValid && io.input.if_to_id_ready
   val responseEnqueue = requestPop && !responseBypass
 
   // Request descriptor FIFO and one-cycle BTB/ITLB result write-back.

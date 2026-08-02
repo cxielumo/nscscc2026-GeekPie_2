@@ -6,7 +6,7 @@ case class IdToExeReg() extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val flush = in Bool()
-      val exe_allowin = in Bool()
+      val id_to_exe_ready = in Bool()
       val id_to_exe_valid = in Bool()
       val exe_btb_target = in Bits(32 bits)
       val exe_btb_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
@@ -245,14 +245,13 @@ case class IdToExeReg() extends Component {
   when(io.input.flush) {
     exe_valid := False
     exe_slot1_valid := False
-  } elsewhen (io.input.exe_allowin) {
+  } elsewhen (io.input.id_to_exe_ready) {
     exe_valid := io.input.id_to_exe_valid
     exe_slot1_valid := io.input.id_to_exe_valid && io.input.exe_slot1_valid
   }
 
-  // Payload is don't-care when exe_valid is low. Loading it on every accepted
-  // cycle keeps branch-flush/id-valid feedback off the wide payload D paths.
-  when(io.input.exe_allowin) {
+  val id_to_exe_fire = io.input.id_to_exe_valid && io.input.id_to_exe_ready
+  when(id_to_exe_fire) {
     exe_btb_target := io.input.exe_btb_target
     exe_btb_index := io.input.exe_btb_index
     exe_btb_taken := io.input.exe_btb_taken

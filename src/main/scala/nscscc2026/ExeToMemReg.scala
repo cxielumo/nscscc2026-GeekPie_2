@@ -6,8 +6,8 @@ case class ExeToMemReg() extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val flush = in Bool()
-      val mem_allowin = in Bool()
-      val exe_to_mem_valid = in Bool()
+      val storage_ready = in Bool()
+      val transfer_fire = in Bool()
       val mem_csr_data = in Bits(32 bits)
       val mem_csr_rstat_en = in Bool()
       val mem_st_data = in Bits(32 bits)
@@ -194,11 +194,11 @@ case class ExeToMemReg() extends Component {
   when(io.input.flush) {
     mem_valid := False
     mem_slot1_valid := False
-  } elsewhen (io.input.mem_allowin) {
-    mem_valid := io.input.exe_to_mem_valid
+  } elsewhen (io.input.storage_ready) {
+    mem_valid := io.input.transfer_fire
   }
 
-  when(io.input.exe_to_mem_valid && io.input.mem_allowin) {
+  when(io.input.transfer_fire) {
     mem_csr_data := io.input.mem_csr_data
     mem_csr_rstat_en := io.input.mem_csr_rstat_en
     mem_st_data := io.input.mem_st_data

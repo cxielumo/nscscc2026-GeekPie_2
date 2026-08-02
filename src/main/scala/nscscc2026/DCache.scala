@@ -612,11 +612,11 @@ case class DCache() extends Component {
     Mux(main_state_is_lookup, load_res, B(0, 32 bits)) |
       Mux(main_state_is_refill, io.input.ret_data, B(0, 32 bits)))
 
-  // A speculative SRAM read is harmless when the active lookup later misses:
-  // state and request ownership still advance only on direct_accept.  Selecting
-  // the address from accepting_request removes cache_hit from the BRAM path.
-  lookup_read_index := Mux(accepting_request, io.input.index,
-    Mux(replay_pending, pending_index, request_buffer_index))
+  // SRAM reads in idle/lookup are speculative; only direct_accept transfers
+  // request ownership.  Keep cancel/prefetch control out of the BRAM address
+  // path, while preserving buffered addresses during replay and refill.
+  lookup_read_index := Mux(replay_pending, pending_index,
+    Mux(main_state_is_idle || main_state_is_lookup, io.input.index, request_buffer_index))
 
   for (i <- 0 until CacheConfig.Ways; j <- 0 until CacheConfig.Banks) {
     /*===============================bank addra logic==============================*/

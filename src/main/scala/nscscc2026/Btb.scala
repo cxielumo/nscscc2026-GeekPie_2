@@ -3,7 +3,7 @@ package nscscc2026
 import spinal.core._
 
 /** Two-wide branch target buffer derived from openLA500 (LoongArch32R).
-  *   - 128-entry CAM BTB for targets
+  *   - Two 128-set indexed target banks, selected by PC bit 2
   *   - 4-level tagged TAGE direction predictor, using 4/16/64/256-bit histories
   *   - 16-entry jirl CAM (ras_pc)
   *   - 8-entry return address stack (ras)
@@ -45,6 +45,7 @@ case class Btb() extends Component {
   }
 
   val TAGE_LEVELS = 4
+  val TAGE_INDEX_BITS = log2Up(CpuDefs.BTB_ENTRY_NUM)
   val TAGE_TAG_BITS = 8
   val TAGE_CTR_BITS = 3
   val TAGE_USEFUL_BITS = 2
@@ -59,10 +60,22 @@ case class Btb() extends Component {
   val TageHistoryLengths = Seq(4, 16, 64, 256)
 
   // --- memories / registers ---
-  // btb_pc records all branch inst pc except jirl; ras_pc only records jirl pc
-  val btb_pc      = Vec(Reg(Bits(30 bits)), CpuDefs.BTB_ENTRY_NUM)
-  val btb_target  = Vec(Reg(Bits(30 bits)), CpuDefs.BTB_ENTRY_NUM)
-  val btb_valid   = Reg(Bits(CpuDefs.BTB_ENTRY_NUM bits)) init 0
+  val TARGET_BTB_BANKS = 2
+  val TARGET_BTB_SETS = CpuDefs.BTB_ENTRY_NUM
+  val TARGET_BTB_SET_BITS = log2Up(TARGET_BTB_SETS)
+  val TARGET_BTB_TAG_LOW = 3 + TARGET_BTB_SET_BITS
+  val TARGET_BTB_TAG_BITS = 32 - TARGET_BTB_TAG_LOW
+  val TARGET_BTB_PAYLOAD_BITS = TARGET_BTB_TAG_BITS + 30
+
+  // Tags and targets use indexed distributed RAM. Valid bits stay in resettable
+  // registers so the payload memories do not need external initialization files.
+  val target_btb = Array.tabulate(TARGET_BTB_BANKS) { bank =>
+    val table = Mem(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_SETS)
+    table.setName(s"target_btb_$bank")
+    table.addAttribute("ram_style", "distributed")
+    table
+  }
+  val target_btb_valid = Vec.fill(TARGET_BTB_BANKS)(Reg(Bits(TARGET_BTB_SETS bits)) init 0)
   val base_counter = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
 
   // Each TAGE table needs two prediction reads and one training read. Explicit
@@ -88,17 +101,12 @@ case class Btb() extends Component {
   val fetch_pc1_r = Reg(Bits(32 bits))
   val fetch_en_r  = Reg(Bool()) init False
 
-  // Both PCs feed fully-associative lookup structures. Explicit replication
-  // keeps a single placed register from driving every CAM comparison.
+  // The PCs still feed TAGE and RAS lookup logic in addition to the target BTB.
   fetch_pc_r.addAttribute("max_fanout", "16")
   fetch_pc1_r.addAttribute("max_fanout", "16")
 
   val ras     = Vec(Reg(Bits(30 bits)), 8)
   val ras_ptr = Reg(Bits(4 bits)) init 0
-
-  val btb_add_entry_index_r = Reg(Bits(CpuDefs.BTB_INDEX_WD bits))
-  val btb_untaken_entry_r   = Reg(Bits(CpuDefs.BTB_ENTRY_NUM bits))
-  val btb_add_entry_r       = Reg(Bool())
 
   val fcsr = Reg(Bits(8 bits)) init B"8'b10001011"
 
@@ -107,9 +115,7 @@ case class Btb() extends Component {
   val ras_full                     = Bool()
   val ras_empty                    = Bool()
 
-  val btb_match_rd                 = Bits(CpuDefs.BTB_ENTRY_NUM bits)
   val ras_match_rd                 = Bits(16 bits)
-  val btb_match1_rd                = Bits(CpuDefs.BTB_ENTRY_NUM bits)
   val ras_match1_rd                = Bits(16 bits)
 
   val btb_match                    = Bool()
@@ -126,20 +132,9 @@ case class Btb() extends Component {
   val btb_match1_index             = Bits(CpuDefs.BTB_INDEX_WD bits)
   val ras_match1_index             = Bits(4 bits)
 
-  val btb_all_entry_valid          = Bool()
-  val btb_select_one_invalid_entry = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val btb_add_entry_index          = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val btb_add_entry_dec            = Bits(CpuDefs.BTB_ENTRY_NUM bits)
-
   val ras_all_entry_valid          = Bool()
   val ras_select_one_invalid_entry = Bits(4 bits)
   val ras_add_entry_index          = Bits(4 bits)
-
-  val btb_untaken_entry            = Bits(CpuDefs.BTB_ENTRY_NUM bits)
-  val btb_untaken_entry_t          = Bits(CpuDefs.BTB_ENTRY_NUM bits)
-  val btb_sel_one_untaken_entry    = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val btb_has_one_untaken_entry    = Bool()
-  val all_btb_entries              = B((BigInt(1) << CpuDefs.BTB_ENTRY_NUM) - 1, CpuDefs.BTB_ENTRY_NUM bits)
   val bht_update_en                = Bool()
 
   def satInc(value: Bits): Bits = Mux(value.andR, value, (value.asUInt + 1).asBits.resize(value.getWidth))
@@ -159,7 +154,7 @@ case class Btb() extends Component {
   def tageIndex(pc: Bits, level: Int): Bits = {
     pc(8 downto 2) ^
       pc(15 downto 9) ^
-      foldHistory(global_history, TageHistoryLengths(level), CpuDefs.BTB_INDEX_WD)
+      foldHistory(global_history, TageHistoryLengths(level), TAGE_INDEX_BITS)
   }
 
   def tageTagHash(pc: Bits, level: Int): Bits = {
@@ -171,7 +166,7 @@ case class Btb() extends Component {
   def tagePredict(pc: Bits, port: Int): Bool = {
     val baseIndex = pc(8 downto 2)
     val hit = Bits(TAGE_LEVELS bits)
-    val index = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), TAGE_LEVELS)
+    val index = Vec(Bits(TAGE_INDEX_BITS bits), TAGE_LEVELS)
     val tag = Vec(Bits(TAGE_TAG_BITS bits), TAGE_LEVELS)
     val entry = Vec(Bits(TAGE_ENTRY_BITS bits), TAGE_LEVELS)
     for (level <- 0 until TAGE_LEVELS) {
@@ -197,32 +192,13 @@ case class Btb() extends Component {
     fetch_pc1_r := io.input.fetch_pc1
   }
 
-  btb_untaken_entry_r   := btb_untaken_entry
-  btb_add_entry_r       := io.input.operate_en && !io.input.pop_ras && io.input.add_entry
-  btb_add_entry_index_r := btb_add_entry_index
-
-  // untaken entry list cal at previous clock
-  btb_untaken_entry_t := btb_untaken_entry_r &
-    (Mux(!btb_add_entry_r, all_btb_entries, B(0, CpuDefs.BTB_ENTRY_NUM bits)) | ~btb_add_entry_dec)
-  btb_has_one_untaken_entry := btb_untaken_entry_t.orR
-
-  btb_add_entry_dec         := Tools.decode(btb_add_entry_index_r)
-  btb_sel_one_untaken_entry := Tools.firstOneIndex(btb_untaken_entry_t)
-
-  // untaken entry can exit first, make no difference, except lose history infor.
-  btb_add_entry_index := Mux(!btb_all_entry_valid, btb_select_one_invalid_entry,
-    Mux(btb_has_one_untaken_entry, btb_sel_one_untaken_entry, fcsr(6 downto 0)))
-
-  btb_all_entry_valid          := btb_valid.andR
-  btb_select_one_invalid_entry := Tools.firstOneIndex(~btb_valid)
-
   ras_add_entry_index          := Mux(ras_all_entry_valid, fcsr(3 downto 0), ras_select_one_invalid_entry)
   ras_all_entry_valid          := ras_valid.andR
   ras_select_one_invalid_entry := Tools.firstOneIndex(~ras_valid)
   bht_update_en                := io.input.add_entry || io.input.target_error || io.input.pre_error || io.input.pre_right
 
   val operate_base_index = io.input.operate_pc(8 downto 2)
-  val operate_tage_index = Vec(Bits(CpuDefs.BTB_INDEX_WD bits), TAGE_LEVELS)
+  val operate_tage_index = Vec(Bits(TAGE_INDEX_BITS bits), TAGE_LEVELS)
   val operate_tage_tag = Vec(Bits(TAGE_TAG_BITS bits), TAGE_LEVELS)
   val operate_tage_entry = Vec(Bits(TAGE_ENTRY_BITS bits), TAGE_LEVELS)
   val operate_tage_hit = Bits(TAGE_LEVELS bits)
@@ -293,18 +269,33 @@ case class Btb() extends Component {
     tage_operate_tables(level).write(operate_tage_index(level).asUInt, writeData, writeEnable)
   }
 
-  // --- BTB / RAS / valid update ---
-  when(io.input.operate_en && !io.input.pop_ras) {
-    when(io.input.delete_entry) {
-      btb_valid(io.input.operate_index.asUInt) := False
-    } elsewhen(io.input.add_entry) {
-      btb_valid(btb_add_entry_index.asUInt)   := True
-      btb_pc(btb_add_entry_index.asUInt)      := io.input.operate_pc(31 downto 2)
-      btb_target(btb_add_entry_index.asUInt)  := io.input.right_target(31 downto 2)
-    } elsewhen(io.input.target_error) {
-      btb_target(io.input.operate_index.asUInt)  := io.input.right_target(31 downto 2)
-    }
+  // Direct-mapped target updates use the predicted physical index for an
+  // existing entry and the branch PC for allocation.
+  val operateTargetIndex = io.input.operate_pc(2) ##
+    io.input.operate_pc(TARGET_BTB_TAG_LOW - 1 downto 3)
+  val targetUpdateIndex = Mux(io.input.add_entry, operateTargetIndex, io.input.operate_index)
+  val targetUpdateBank = targetUpdateIndex(CpuDefs.BTB_INDEX_WD - 1)
+  val targetUpdateSet = targetUpdateIndex(TARGET_BTB_SET_BITS - 1 downto 0).asUInt
+  val targetUpdatePayload = io.input.operate_pc(31 downto TARGET_BTB_TAG_LOW) ##
+    io.input.right_target(31 downto 2)
+  val targetPayloadWrite = io.input.operate_en && !io.input.pop_ras &&
+    (io.input.add_entry || io.input.target_error)
 
+  for (bank <- 0 until TARGET_BTB_BANKS) {
+    val bankSelected = targetUpdateBank === (if (bank == 0) False else True)
+    target_btb(bank).write(targetUpdateSet, targetUpdatePayload, targetPayloadWrite && bankSelected)
+
+    when(io.input.operate_en && !io.input.pop_ras && bankSelected) {
+      when(io.input.delete_entry) {
+        target_btb_valid(bank)(targetUpdateSet) := False
+      } elsewhen(io.input.add_entry || io.input.target_error) {
+        target_btb_valid(bank)(targetUpdateSet) := True
+      }
+    }
+  }
+
+  // --- direction predictor / RAS update ---
+  when(io.input.operate_en && !io.input.pop_ras) {
     when(bht_update_en) {
       base_counter(operate_base_index.asUInt) :=
         satUpdate(base_counter(operate_base_index.asUInt), io.input.right_orien)
@@ -318,38 +309,52 @@ case class Btb() extends Component {
     }
   }
 
-  // --- CAM 3伟大的踩踩踩嘻嘻嘻才match combinational logic ---
-  for (i <- 0 until CpuDefs.BTB_ENTRY_NUM) {
-    btb_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === btb_pc(i)) && btb_valid(i))
-    btb_match1_rd(i) := fetch_en_r && ((fetch_pc1_r(31 downto 2) === btb_pc(i)) && btb_valid(i))
+  // --- indexed target / RAS lookup ---
+  // The two consecutive PCs always select opposite banks, so each target bank
+  // needs only one asynchronous read port.
+  val fetchTargetSet = fetch_pc_r(TARGET_BTB_TAG_LOW - 1 downto 3).asUInt
+  val fetch1TargetSet = fetch_pc1_r(TARGET_BTB_TAG_LOW - 1 downto 3).asUInt
+  val targetBankReadSet = Vec(UInt(TARGET_BTB_SET_BITS bits), TARGET_BTB_BANKS)
+  targetBankReadSet(0) := Mux(fetch_pc_r(2), fetch1TargetSet, fetchTargetSet)
+  targetBankReadSet(1) := Mux(fetch_pc_r(2), fetchTargetSet, fetch1TargetSet)
+
+  val targetBankPayload = Vec(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_BANKS)
+  val targetBankValid = Vec(Bool(), TARGET_BTB_BANKS)
+  for (bank <- 0 until TARGET_BTB_BANKS) {
+    targetBankPayload(bank) := target_btb(bank).readAsync(targetBankReadSet(bank))
+    targetBankValid(bank) := target_btb_valid(bank)(targetBankReadSet(bank))
   }
+
+  val fetchTargetPayload = Mux(fetch_pc_r(2), targetBankPayload(1), targetBankPayload(0))
+  val fetch1TargetPayload = Mux(fetch_pc1_r(2), targetBankPayload(1), targetBankPayload(0))
+  val fetchTargetValid = Mux(fetch_pc_r(2), targetBankValid(1), targetBankValid(0))
+  val fetch1TargetValid = Mux(fetch_pc1_r(2), targetBankValid(1), targetBankValid(0))
+
+  btb_match := fetch_en_r && fetchTargetValid &&
+    (fetchTargetPayload(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
+      fetch_pc_r(31 downto TARGET_BTB_TAG_LOW))
+  btb_match1 := fetch_en_r && fetch1TargetValid &&
+    (fetch1TargetPayload(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
+      fetch_pc1_r(31 downto TARGET_BTB_TAG_LOW))
+  btb_match_target := fetchTargetPayload(29 downto 0)
+  btb_match1_target := fetch1TargetPayload(29 downto 0)
+  btb_match_index := fetch_pc_r(2) ## fetch_pc_r(TARGET_BTB_TAG_LOW - 1 downto 3)
+  btb_match1_index := fetch_pc1_r(2) ## fetch_pc1_r(TARGET_BTB_TAG_LOW - 1 downto 3)
+
+  // JIRL/RAS lookup remains a small 16-entry CAM.
   for (i <- 0 until 16) {
     ras_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
     ras_match1_rd(i) := fetch_en_r && ((fetch_pc1_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
   }
-  for (i <- 0 until CpuDefs.BTB_ENTRY_NUM) {
-    btb_untaken_entry(i) := btb_valid(i) && !base_counter(btb_pc(i)(6 downto 0).asUInt)(1)
-  }
-
-  btb_match := btb_match_rd.orR
   ras_match := ras_match_rd.orR && !ras_empty
-  btb_match1 := btb_match1_rd.orR
   ras_match1 := ras_match1_rd.orR && !ras_empty
 
   ras_top := ras((ras_ptr.asUInt - 1).resize(3 bits)) // ras modify may before inst fetch
 
-  btb_match_index := Tools.encode(btb_match_rd)
   ras_match_index := Tools.encode(ras_match_rd)
-  btb_match1_index := Tools.encode(btb_match1_rd)
   ras_match1_index := Tools.encode(ras_match1_rd)
 
-  // Select targets directly from the one-hot hit vector. Encoding the hit and
-  // feeding a 128:1 mux creates two deep, high-fanout structures in series.
-  btb_match_target := Tools.balancedBitsOr((0 until CpuDefs.BTB_ENTRY_NUM)
-    .map(i => Mux(btb_match_rd(i), btb_target(i), B(0, 30 bits))))
   btb_match_taken := tagePredict(fetch_pc_r, 0)
-  btb_match1_target := Tools.balancedBitsOr((0 until CpuDefs.BTB_ENTRY_NUM)
-    .map(i => Mux(btb_match1_rd(i), btb_target(i), B(0, 30 bits))))
   btb_match1_taken := tagePredict(fetch_pc1_r, 1)
 
   io.output.ret_pc := (Mux(ras_match, ras_top ## B"2'b00", B(0, 32 bits)) |
@@ -357,13 +362,15 @@ case class Btb() extends Component {
   io.output.ret_en := btb_match || ras_match
   io.output.taken  := (btb_match && btb_match_taken) || ras_match
   io.output.ret_index := Mux(btb_match, btb_match_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
-                  Mux(ras_match, B"3'b000" ## ras_match_index, B(0, CpuDefs.BTB_INDEX_WD bits))
+                  Mux(ras_match, B(0, (CpuDefs.BTB_INDEX_WD - 4) bits) ## ras_match_index,
+                    B(0, CpuDefs.BTB_INDEX_WD bits))
   io.output.ret1_pc := (Mux(ras_match1, ras_top ## B"2'b00", B(0, 32 bits)) |
                 Mux(btb_match1, btb_match1_target ## B"2'b00", B(0, 32 bits)))
   io.output.ret1_en := btb_match1 || ras_match1
   io.output.taken1 := (btb_match1 && btb_match1_taken) || ras_match1
   io.output.ret1_index := Mux(btb_match1, btb_match1_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
-                  Mux(ras_match1, B"3'b000" ## ras_match1_index, B(0, CpuDefs.BTB_INDEX_WD bits))
+                  Mux(ras_match1, B(0, (CpuDefs.BTB_INDEX_WD - 4) bits) ## ras_match1_index,
+                    B(0, CpuDefs.BTB_INDEX_WD bits))
 
   ras_full  := ras_ptr(3)
   ras_empty := ras_ptr.asUInt === 0

@@ -8,7 +8,8 @@ case class ExeStage() extends Component {
 
   val io = new Bundle {
     val input = new Bundle {
-      val mem_allowin = in Bool()
+      val exe_to_mem_ready = in Bool()
+      val exe_to_mem_capacity_ready = in Bool()
       val id_to_exe_valid = in Bool()
       val exe_btb_target = in Bits(32 bits)
       val exe_btb_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
@@ -99,8 +100,9 @@ case class ExeStage() extends Component {
     }
 
     val output = new Bundle {
-      val exe_allowin = out Bool()
+      val id_to_exe_ready = out Bool()
       val exe_to_mem_valid = out Bool()
+      val exe_to_mem_resource_ready = out Bool()
       val mem_csr_data = out Bits(32 bits)
       val mem_csr_rstat_en = out Bool()
       val mem_st_data = out Bits(32 bits)
@@ -419,17 +421,15 @@ case class ExeStage() extends Component {
   val excp_num   = lane0_excp_ale ## exe_excp_num
 
   val slot0_excp = Mux(slot0_owner_lane1, lane1_excp_ale, lane0_excp)
-  val dcache_req_or_inst_en = slot0_active && !slot0_excp && io.input.mem_allowin && !exe_flush_sign && !io.input.mem_flush
+  val dcache_req_or_inst_en = Bool()
   exe_slot0.io.input.agu_req_en := dcache_req_or_inst_en
 
   val cacop_op      = exe_dest
   val icacop_inst   = exe_cacop && (cacop_op(2 downto 0) === B"3'b000")
-  val icacop_op_en  = icacop_inst && dcache_req_or_inst_en
+  val icacop_op_en  = Bool()
   val dcacop_inst   = exe_cacop && (cacop_op(2 downto 0) === B"3'b001")
-  val dcacop_op_en  = dcacop_inst && dcache_req_or_inst_en
+  val dcacop_op_en  = Bool()
   val cacop_op_mode = cacop_op(4 downto 3)
-
-  val icacop_inst_stall = icacop_op_en && !io.input.icache_unbusy
 
   val preld_hint = exe_dest
   val preld_inst = exe_preld && ((preld_hint === B(0, 5 bits)) || (preld_hint === B(8, 5 bits)))
@@ -437,13 +437,13 @@ case class ExeStage() extends Component {
   // until both caches drain back to idle. Waiting for the in-flight instruction
   // refill prevents its tail latency from leaking into the following sequence.
   val preld_fill_wait = Reg(Bool()) init False
-  val preld_en   = preld_inst && dcache_req_or_inst_en && !preld_fill_wait
+  val preld_en = Bool()
   val preld_release = preld_fill_wait && io.input.dcache_empty && io.input.icache_unbusy
   when(exe_flush_sign || io.input.mem_flush) {
     preld_fill_wait := False
   } elsewhen (preld_en && io.input.data_addr_ok) {
     preld_fill_wait := True
-  } elsewhen (preld_release && io.input.mem_allowin) {
+  } elsewhen (preld_release && io.input.exe_to_mem_ready) {
     preld_fill_wait := False
   }
 
@@ -451,14 +451,27 @@ case class ExeStage() extends Component {
 
   val lane1_excp = exe_slot1_valid && !slot1_cancel && lane1_excp_ale
   val group_excp = excp || lane1_excp
-  val exe_ready_go = (!div_wait && ((dcache_req_or_inst_en && io.input.data_addr_ok && !preld_inst) ||
-                     preld_release ||
-                     !(access_mem || dcacop_inst || preld_inst)) && !tlbsrch_stall && !icacop_inst_stall) || group_excp
-  val exe_allowin     = !exe_valid || exe_ready_go && io.input.mem_allowin
-  val exe_to_mem_valid = exe_valid && exe_ready_go
-  exe_advance := exe_to_mem_valid && io.input.mem_allowin
+  val exe_payload_ready = (!div_wait && (!preld_inst || preld_release) && !tlbsrch_stall) || group_excp
+  val exe_to_mem_valid = exe_valid && exe_payload_ready
+  val exe_to_mem_resource_ready = group_excp || Mux(access_mem || dcacop_inst,
+    io.input.data_addr_ok, Mux(icacop_inst, io.input.icache_unbusy, True))
+  val exe_to_mem_fire = exe_to_mem_valid && io.input.exe_to_mem_ready
+  val id_to_exe_ready = !exe_valid || exe_to_mem_fire
+  exe_advance := exe_to_mem_fire
 
-  when(!exe_flush_sign && exe_to_mem_valid && io.input.mem_allowin) {
+  val exe_request_valid = exe_to_mem_valid && io.input.exe_to_mem_capacity_ready &&
+      !exe_flush_sign && !io.input.mem_flush
+  val preld_request_valid = preld_inst && io.input.exe_to_mem_capacity_ready &&
+      !preld_fill_wait && !exe_flush_sign && !io.input.mem_flush
+  dcache_req_or_inst_en := slot0_active && !slot0_excp &&
+      (((access_mem || dcacop_inst) && exe_request_valid) || preld_request_valid)
+  icacop_op_en := icacop_inst && !slot0_excp && exe_request_valid
+  dcacop_op_en := dcacop_inst && !slot0_excp && exe_request_valid
+  preld_en := preld_request_valid
+  val dcache_request_fire = (exe_slot0.io.output.data_valid || dcacop_op_en || preld_en) && io.input.data_addr_ok
+  val icacop_request_fire = icacop_op_en && io.input.icache_unbusy
+
+  when(!exe_flush_sign && exe_to_mem_fire) {
     div_issued := False
     div_done := False
   }
@@ -477,7 +490,7 @@ case class ExeStage() extends Component {
         bru_flush_pending := True
       }
     }
-    when(exe_to_mem_valid && io.input.mem_allowin) {
+    when(exe_to_mem_fire) {
       bru_issued := False
       bru_flush_pending := False
     }
@@ -555,7 +568,7 @@ case class ExeStage() extends Component {
 
   // -------------------------------------------------------------- registers
   id_to_exe_reg.io.input.flush           := exe_flush_sign
-  id_to_exe_reg.io.input.exe_allowin     := exe_allowin
+  id_to_exe_reg.io.input.id_to_exe_ready := id_to_exe_ready
   id_to_exe_reg.io.input.id_to_exe_valid := io.input.id_to_exe_valid
   id_to_exe_reg.io.input.exe_btb_target := io.input.exe_btb_target
   id_to_exe_reg.io.input.exe_btb_index := io.input.exe_btb_index
@@ -634,8 +647,9 @@ case class ExeStage() extends Component {
   id_to_exe_reg.io.input.exe_slot1_inst_st_en := io.input.id_slot1_inst_st_en
 
   // ------------------------------------------------------------ io outputs
-  io.output.exe_allowin      := exe_allowin
-  io.output.exe_to_mem_valid  := exe_to_mem_valid
+  io.output.id_to_exe_ready  := id_to_exe_ready
+  io.output.exe_to_mem_valid := exe_to_mem_valid
+  io.output.exe_to_mem_resource_ready := exe_to_mem_resource_ready
   io.output.exe_to_id_valid  := exe_valid
   io.output.div_result       := div_result
   io.output.mod_result       := mod_result
@@ -654,8 +668,8 @@ case class ExeStage() extends Component {
   io.output.data_wstrb      := exe_slot0.io.output.data_wstrb
   io.output.data_wdata      := data_wdata
   io.output.data_addr       := data_addr
-  io.output.data_fetch      := (data_valid || dcacop_inst || preld_en) && io.input.data_addr_ok ||
-                        ((icacop_inst || exe_tlbsrch) && exe_ready_go && io.input.mem_allowin)
+  io.output.data_fetch      := dcache_request_fire || icacop_request_fire ||
+                              (exe_tlbsrch && exe_to_mem_fire)
   io.output.br_bus              := exe_slot3.io.output.br_flush ## exe_slot3.io.output.br_flush_target
   io.output.btb_operate_en      := exe_slot3.io.output.btb_operate_en
   io.output.btb_operate_pc      := exe_slot3.io.output.btb_operate_pc

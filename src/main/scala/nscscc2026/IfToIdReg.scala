@@ -60,7 +60,7 @@ case class IfToIdReg() extends Component {
     }
 
     val output = new Bundle {
-      val id_allowin     = out Bool()
+      val if_to_id_ready = out Bool()
       val id_valid       = out Bool()
       val id_slot1_valid = out Bool()
       val id_btb_target  = out Bits(32 bits)
@@ -151,7 +151,7 @@ case class IfToIdReg() extends Component {
     occupancy := (occupancy + pushCount - popCount).resized
   }
 
-  io.output.id_allowin     := pushReady
+  io.output.if_to_id_ready := pushReady
   io.output.id_valid       := headValid
   io.output.id_slot1_valid := secondValid
   io.output.id_btb_target  := head0.btb_target

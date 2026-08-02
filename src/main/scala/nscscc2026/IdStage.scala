@@ -8,7 +8,7 @@ case class IdStage() extends Component {
 
   val io = new Bundle {
     val input = new Bundle {
-      val exe_allowin = in Bool ()
+      val id_to_exe_ready = in Bool ()
       val if_to_id_valid = in Bool ()
       val id_slot1_valid = in Bool ()
       val id_btb_target = in Bits (32 bits)
@@ -63,7 +63,7 @@ case class IdStage() extends Component {
     }
 
     val output = new Bundle {
-      val id_allowin = out Bool ()
+      val if_to_id_ready = out Bool ()
       val id_to_exe_valid = out Bool ()
       val exe_btb_target = out Bits (32 bits)
       val exe_btb_index = out Bits (CpuDefs.BTB_INDEX_WD bits)
@@ -1138,15 +1138,15 @@ case class IdStage() extends Component {
                            assigned_slots_different &&
                            !mem_then_branch
 
-  val id_ready_go = !(rf2_forward_stall || rf1_forward_stall ||
+  val id_payload_ready = !(rf2_forward_stall || rf1_forward_stall ||
                        slot2_ds0_div_busy_stall || slot2_ds0_waw_stall ||
                        tlb_inst_stall || ibar_stall || dbar_stall) || excp
-  val id_slot1_issue_valid = id_valid && dualIssueCandidate && id_ready_go &&
-                             !io.input.br_flush
-  val idAdvance = id_valid && id_ready_go && io.input.exe_allowin && !io.input.br_flush
+  val id_to_exe_valid = id_valid && id_payload_ready && !io.input.br_flush
+  val id_to_exe_fire = id_to_exe_valid && io.input.id_to_exe_ready
+  val id_slot1_issue_valid = id_to_exe_valid && dualIssueCandidate
 
-  io.output.id_allowin      := if_to_id_reg.io.output.id_allowin
-  io.output.id_to_exe_valid := id_valid && id_ready_go && !io.input.br_flush
+  io.output.if_to_id_ready  := if_to_id_reg.io.output.if_to_id_ready
+  io.output.id_to_exe_valid := id_to_exe_valid
   io.output.id_slot1_issue_valid := id_slot1_issue_valid
   io.output.exe_issue_slot       := lane0_issue_slot
   io.output.id_slot1_issue_slot  := lane1_issue_slot
@@ -1179,7 +1179,7 @@ case class IdStage() extends Component {
   val flush_sign = io.input.excp_flush || io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush || io.input.br_flush
 
   if_to_id_reg.io.input.flush          := flush_sign
-  if_to_id_reg.io.input.id_pop_count   := Mux(idAdvance,
+  if_to_id_reg.io.input.id_pop_count   := Mux(id_to_exe_fire,
     Mux(id_slot1_issue_valid, U(2, 2 bits), U(1, 2 bits)), U(0, 2 bits))
   if_to_id_reg.io.input.if_to_id_valid := io.input.if_to_id_valid
   if_to_id_reg.io.input.id_slot1_valid := io.input.id_slot1_valid

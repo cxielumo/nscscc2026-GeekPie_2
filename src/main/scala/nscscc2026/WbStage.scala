@@ -66,7 +66,7 @@ case class WbStage() extends Component {
     }
 
     val output = new Bundle {
-      val wb_allowin = out Bool ()
+      val mem_to_wb_ready = out Bool ()
       val wb_to_rf_bus = out Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
       val wb_to_rf_bus2 = out Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
       val wb_to_id_valid = out Bool ()
@@ -134,7 +134,7 @@ case class WbStage() extends Component {
 
   val mem_to_wb_reg = MemToWbReg()
   val wb_valid    = mem_to_wb_reg.io.output.wb_valid
-  val wb_ready_go = Bool()
+  val wb_payload_ready = Bool()
 
   val flush_sign = Bool()
 
@@ -212,12 +212,13 @@ case class WbStage() extends Component {
   val rf2_wdata = Bits(32 bits)
   io.output.wb_to_rf_bus2 := rf2_we.asBits ## rf2_waddr ## rf2_wdata
 
-  wb_ready_go   := ~io.input.debug_break_point
-  io.output.wb_allowin := !wb_valid || wb_ready_go
+  wb_payload_ready := ~io.input.debug_break_point
+  io.output.mem_to_wb_ready := !wb_valid || wb_payload_ready
+  val wb_commit = wb_valid && wb_payload_ready
 
   mem_to_wb_reg.io.input.flush          := flush_sign
-  mem_to_wb_reg.io.input.wb_allowin     := io.output.wb_allowin
-  mem_to_wb_reg.io.input.mem_to_wb_valid := io.input.mem_to_wb_valid
+  mem_to_wb_reg.io.input.input_ready    := io.output.mem_to_wb_ready
+  mem_to_wb_reg.io.input.input_valid    := io.input.mem_to_wb_valid
   mem_to_wb_reg.io.input.wb_csr_data := io.input.wb_csr_data
   mem_to_wb_reg.io.input.wb_csr_rstat_en := io.input.wb_csr_rstat_en
   mem_to_wb_reg.io.input.wb_st_data := io.input.wb_st_data
@@ -272,8 +273,8 @@ case class WbStage() extends Component {
   mem_to_wb_reg.io.input.wb_slot1_ld_vaddr := io.input.wb_slot1_ld_vaddr
   mem_to_wb_reg.io.input.wb_slot1_ld_paddr := io.input.wb_slot1_ld_paddr
 
-  io.output.real_valid := wb_valid && !wb_excp
-  io.output.real_valid2 := wb_valid && wb_slot1_valid && !wb_excp && !wb_slot1_excp
+  io.output.real_valid := wb_commit && !wb_excp
+  io.output.real_valid2 := wb_commit && wb_slot1_valid && !wb_excp && !wb_slot1_excp
 
   rf_we    := wb_gr_we && io.output.real_valid
   rf_waddr := wb_dest
@@ -287,15 +288,15 @@ case class WbStage() extends Component {
   val effective_excp_pc = Mux(lane1_exception_selected, wb_slot1_pc, wb_pc)
   val effective_error_va = Mux(lane1_exception_selected, wb_slot1_error_va, wb_error_va)
 
-  io.output.excp_flush    := wb_valid && (wb_excp || lane1_exception_selected)
+  io.output.excp_flush    := wb_commit && (wb_excp || lane1_exception_selected)
   io.output.ertn_flush    := wb_ertn & io.output.real_valid
-  io.output.refetch_flush := (wb_csr_we || ((wb_ll_w || wb_sc_w) && !wb_excp) || wb_refetch) && wb_valid
+  io.output.refetch_flush := (wb_csr_we || ((wb_ll_w || wb_sc_w) && !wb_excp) || wb_refetch) && wb_commit
   io.output.csr_era       := effective_excp_pc
   io.output.csr_wr_en     := wb_csr_we && io.output.real_valid
   io.output.wr_csr_addr   := wb_csr_idx
   io.output.wr_csr_data   := wb_csr_result
 
-  io.output.icacop_flush := wb_icacop_op_en && wb_valid
+  io.output.icacop_flush := wb_icacop_op_en && wb_commit
 
   io.output.idle_flush := wb_idle && io.output.real_valid
 
@@ -337,21 +338,21 @@ case class WbStage() extends Component {
   // packed as {csr_ecode, va_error, bad_va, csr_esubcode, excp_tlbrefill, excp_tlb, excp_tlb_vppn}
   val excp_pack_by_cause = Vec.fill(16)(Bits(69 bits))
   excp_pack_by_cause(0) := B(CpuDefs.ECODE_INT, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  excp_pack_by_cause(1) := B(CpuDefs.ECODE_ADEF, 6 bits) ## wb_valid ## effective_excp_pc ## B(CpuDefs.ESUBCODE_ADEF, 9 bits) ## False ## False ## B(0, 19 bits)
-  excp_pack_by_cause(2) := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_excp_pc(31 downto 13)
-  excp_pack_by_cause(3) := B(CpuDefs.ECODE_PIF, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
-  excp_pack_by_cause(4) := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_valid ## effective_excp_pc(31 downto 13)
+  excp_pack_by_cause(1) := B(CpuDefs.ECODE_ADEF, 6 bits) ## wb_commit ## effective_excp_pc ## B(CpuDefs.ESUBCODE_ADEF, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(2) := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_commit ## effective_excp_pc ## B(0, 9 bits) ## wb_commit ## wb_commit ## effective_excp_pc(31 downto 13)
+  excp_pack_by_cause(3) := B(CpuDefs.ECODE_PIF, 6 bits) ## wb_commit ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_commit ## effective_excp_pc(31 downto 13)
+  excp_pack_by_cause(4) := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_commit ## effective_excp_pc ## B(0, 9 bits) ## False ## wb_commit ## effective_excp_pc(31 downto 13)
   excp_pack_by_cause(5) := B(CpuDefs.ECODE_SYS, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
   excp_pack_by_cause(6) := B(CpuDefs.ECODE_BRK, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
   excp_pack_by_cause(7) := B(CpuDefs.ECODE_INE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
   excp_pack_by_cause(8) := B(CpuDefs.ECODE_IPE, 6 bits) ## False ## B(0, 32 bits) ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
-  excp_pack_by_cause(9) := B(CpuDefs.ECODE_ALE, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
+  excp_pack_by_cause(9) := B(CpuDefs.ECODE_ALE, 6 bits) ## wb_commit ## effective_error_va ## B(0, 9 bits) ## False ## False ## B(0, 19 bits)
   excp_pack_by_cause(10) := B(0, 69 bits)
-  excp_pack_by_cause(11) := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## wb_valid ## wb_valid ## effective_error_va(31 downto 13)
-  excp_pack_by_cause(12) := B(CpuDefs.ECODE_PME, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
-  excp_pack_by_cause(13) := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
-  excp_pack_by_cause(14) := B(CpuDefs.ECODE_PIS, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
-  excp_pack_by_cause(15) := B(CpuDefs.ECODE_PIL, 6 bits) ## wb_valid ## effective_error_va ## B(0, 9 bits) ## False ## wb_valid ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(11) := B(CpuDefs.ECODE_TLBR, 6 bits) ## wb_commit ## effective_error_va ## B(0, 9 bits) ## wb_commit ## wb_commit ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(12) := B(CpuDefs.ECODE_PME, 6 bits) ## wb_commit ## effective_error_va ## B(0, 9 bits) ## False ## wb_commit ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(13) := B(CpuDefs.ECODE_PPI, 6 bits) ## wb_commit ## effective_error_va ## B(0, 9 bits) ## False ## wb_commit ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(14) := B(CpuDefs.ECODE_PIS, 6 bits) ## wb_commit ## effective_error_va ## B(0, 9 bits) ## False ## wb_commit ## effective_error_va(31 downto 13)
+  excp_pack_by_cause(15) := B(CpuDefs.ECODE_PIL, 6 bits) ## wb_commit ## effective_error_va ## B(0, 9 bits) ## False ## wb_commit ## effective_error_va(31 downto 13)
 
   val excp_pack_terms = Vec.fill(16)(Bits(69 bits))
   val excp_pack_l1 = Vec.fill(8)(Bits(69 bits))
@@ -380,7 +381,7 @@ case class WbStage() extends Component {
   io.output.debug_wb_rf_wnum  := rf_waddr
   io.output.debug_wb_rf_wdata := rf_wdata
   io.output.debug_wb_inst     := wb_inst
-  io.output.debug_ws_valid    := wb_valid
+  io.output.debug_ws_valid    := wb_commit
   io.output.debug1_wb_pc       := wb_slot1_pc
   io.output.debug1_wb_rf_wen   := Mux(rf2_we, B"4'b1111", B"4'b0000")
   io.output.debug1_wb_rf_wnum  := rf2_waddr

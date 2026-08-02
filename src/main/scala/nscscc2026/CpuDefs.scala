@@ -4,7 +4,7 @@ object CpuDefs {
   // mycpu.h bus widths
   val BR_BUS_WD            = 33
   val BTB_ENTRY_NUM        = 128
-  val BTB_INDEX_WD         = 7
+  val BTB_INDEX_WD         = 8
   val IF_TO_ID_SLOT_WD     = 111
   val BRU_OP_WD            = 9
   val ISSUE_SLOT_WD        = 2

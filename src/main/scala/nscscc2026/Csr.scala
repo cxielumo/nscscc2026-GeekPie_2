@@ -66,6 +66,11 @@ case class Csr(tlbnum: Int = 32) extends Component {
       val datm_out = out Bits (2 bits)
       val ecode_out = out Bits (6 bits)
       val plv_out = out Bits (2 bits)
+      val pg_reg_out = out Bool ()
+      val da_reg_out = out Bool ()
+      val dmw0_reg_out = out Bits (32 bits)
+      val dmw1_reg_out = out Bits (32 bits)
+      val plv_reg_out = out Bits (2 bits)
       val csr_crmd_diff = out Bits (32 bits)
       val csr_prmd_diff = out Bits (32 bits)
       val csr_ectl_diff = out Bits (32 bits)
@@ -537,6 +542,14 @@ case class Csr(tlbnum: Int = 32) extends Component {
   io.output.plv_out := Mux(io.input.ertn_flush, csr_prmd(1 downto 0), B(0, 2 bits)) |               // PPLV
                 Mux(crmd_wen, io.input.wr_data(1 downto 0), B(0, 2 bits)) |                   // PLV
                 Mux(!io.input.excp_flush && !io.input.ertn_flush && !crmd_wen, csr_crmd(1 downto 0), B(0, 2 bits)) // PLV
+
+  // MEM/MMU consume registered state.  CSR writes already flush younger
+  // requests, so they do not need the same-cycle WB forwarding above.
+  io.output.pg_reg_out   := csr_crmd(4)
+  io.output.da_reg_out   := csr_crmd(3)
+  io.output.dmw0_reg_out := csr_dmw0
+  io.output.dmw1_reg_out := csr_dmw1
+  io.output.plv_reg_out  := csr_crmd(1 downto 0)
 
   io.output.tlbrentry_out := csr_tlbrentry
   io.output.datf_out      := csr_crmd(6 downto 5) // DATF

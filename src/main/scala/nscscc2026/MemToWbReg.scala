@@ -6,8 +6,8 @@ case class MemToWbReg() extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val flush = in Bool()
-      val wb_allowin = in Bool()
-      val mem_to_wb_valid = in Bool()
+      val input_ready = in Bool()
+      val input_valid = in Bool()
       val wb_csr_data = in Bits(32 bits)
       val wb_csr_rstat_en = in Bool()
       val wb_st_data = in Bits(32 bits)
@@ -179,11 +179,11 @@ case class MemToWbReg() extends Component {
   when(io.input.flush) {
     wb_valid := False
     wb_slot1_valid := False
-  } elsewhen (io.input.wb_allowin) {
-    wb_valid := io.input.mem_to_wb_valid
+  } elsewhen (io.input.input_ready) {
+    wb_valid := io.input.input_valid
   }
 
-  when(io.input.mem_to_wb_valid && io.input.wb_allowin) {
+  when(io.input.input_valid && io.input.input_ready) {
     wb_csr_data := io.input.wb_csr_data
     wb_csr_rstat_en := io.input.wb_csr_rstat_en
     wb_st_data := io.input.wb_st_data

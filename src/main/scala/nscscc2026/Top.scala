@@ -99,9 +99,20 @@ case class Top() extends Component {
     val dcache       = DCache()
     val btb          = Btb()
 
+    // EXE/MEM is a valid-ready channel with an atomic Cache side request.
+    // MEM uses capacity to drain its current payload independently, then
+    // combines that capacity with EXE's Cache resource readiness to decide
+    // whether a replacement payload can be accepted.
+    val exeToMemHandshake = new Area {
+      val capacityReady = mem_stage.io.output.exe_to_mem_capacity_ready
+      mem_stage.io.input.exe_to_mem_resource_ready := exe_stage.io.output.exe_to_mem_resource_ready
+      exe_stage.io.input.exe_to_mem_capacity_ready := capacityReady
+      exe_stage.io.input.exe_to_mem_ready := mem_stage.io.output.exe_to_mem_ready
+    }
+
     // ------------------------------------------------------------------ IF
     val ifConnect = new Area {
-      if_stage.io.input.id_allowin      := id_stage.io.output.id_allowin
+      if_stage.io.input.if_to_id_ready  := id_stage.io.output.if_to_id_ready
       if_stage.io.input.br_bus          := exe_stage.io.output.br_bus
       if_stage.io.input.excp_flush      := wb_stage.io.output.excp_flush
       if_stage.io.input.ertn_flush      := wb_stage.io.output.ertn_flush
@@ -144,7 +155,7 @@ case class Top() extends Component {
 
     // ------------------------------------------------------------------ ID
     val idConnect = new Area {
-      id_stage.io.input.exe_allowin           := exe_stage.io.output.exe_allowin
+      id_stage.io.input.id_to_exe_ready       := exe_stage.io.output.id_to_exe_ready
       id_stage.io.input.br_flush             := exe_stage.io.output.br_bus(32)
       id_stage.io.input.if_to_id_valid       := if_stage.io.output.if_to_id_valid
       id_stage.io.input.id_slot1_valid := if_stage.io.output.id_slot1_valid
@@ -201,7 +212,6 @@ case class Top() extends Component {
 
     // ------------------------------------------------------------------ EX
     val exeStageConnect = new Area {
-      exe_stage.io.input.mem_allowin     := mem_stage.io.output.mem_allowin
       exe_stage.io.input.id_to_exe_valid := id_stage.io.output.id_to_exe_valid
       exe_stage.io.input.exe_btb_target := id_stage.io.output.exe_btb_target
       exe_stage.io.input.exe_btb_index := id_stage.io.output.exe_btb_index
@@ -294,7 +304,7 @@ case class Top() extends Component {
 
     // ----------------------------------------------------------------- MEM
     val memConnect = new Area {
-      mem_stage.io.input.wb_allowin          := wb_stage.io.output.wb_allowin
+      mem_stage.io.input.mem_to_wb_ready     := wb_stage.io.output.mem_to_wb_ready
       mem_stage.io.input.exe_to_mem_valid      := exe_stage.io.output.exe_to_mem_valid
       mem_stage.io.input.mem_csr_data := exe_stage.io.output.mem_csr_data
       mem_stage.io.input.mem_csr_rstat_en := exe_stage.io.output.mem_csr_rstat_en
@@ -362,11 +372,11 @@ case class Top() extends Component {
       mem_stage.io.input.idle_flush          := wb_stage.io.output.idle_flush
       mem_stage.io.input.data_data_ok        := dcache.io.output.data_ok
       mem_stage.io.input.data_rdata          := dcache.io.output.rdata
-      mem_stage.io.input.csr_pg              := u_csr.io.output.pg_out
-      mem_stage.io.input.csr_da              := u_csr.io.output.da_out
-      mem_stage.io.input.csr_dmw0            := u_csr.io.output.dmw0_out
-      mem_stage.io.input.csr_dmw1            := u_csr.io.output.dmw1_out
-      mem_stage.io.input.csr_plv             := u_csr.io.output.plv_out
+      mem_stage.io.input.csr_pg              := u_csr.io.output.pg_reg_out
+      mem_stage.io.input.csr_da              := u_csr.io.output.da_reg_out
+      mem_stage.io.input.csr_dmw0            := u_csr.io.output.dmw0_reg_out
+      mem_stage.io.input.csr_dmw1            := u_csr.io.output.dmw1_reg_out
+      mem_stage.io.input.csr_plv             := u_csr.io.output.plv_reg_out
       mem_stage.io.input.csr_datm            := u_csr.io.output.datm_out
       mem_stage.io.input.disable_cache       := u_csr.io.output.disable_cache_out
       mem_stage.io.input.lladdr              := u_csr.io.output.lladdr_out
@@ -481,13 +491,13 @@ case class Top() extends Component {
       // The MMU data request is sourced from EXE, while the MEM-stage mode
       // signals are already one instruction older.  Derive the translation
       // context from the EXE address so it can be captured with data_fetch.
-      val dataPgMode = !u_csr.io.output.da_out && u_csr.io.output.pg_out
-      val dataDmw0En = ((u_csr.io.output.dmw0_out(0) && u_csr.io.output.plv_out === B(0, 2 bits)) ||
-        (u_csr.io.output.dmw0_out(3) && u_csr.io.output.plv_out === B(3, 2 bits))) &&
-        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw0_out(31 downto 29)) && dataPgMode
-      val dataDmw1En = ((u_csr.io.output.dmw1_out(0) && u_csr.io.output.plv_out === B(0, 2 bits)) ||
-        (u_csr.io.output.dmw1_out(3) && u_csr.io.output.plv_out === B(3, 2 bits))) &&
-        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw1_out(31 downto 29)) && dataPgMode
+      val dataPgMode = !u_csr.io.output.da_reg_out && u_csr.io.output.pg_reg_out
+      val dataDmw0En = ((u_csr.io.output.dmw0_reg_out(0) && u_csr.io.output.plv_reg_out === B(0, 2 bits)) ||
+        (u_csr.io.output.dmw0_reg_out(3) && u_csr.io.output.plv_reg_out === B(3, 2 bits))) &&
+        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw0_reg_out(31 downto 29)) && dataPgMode
+      val dataDmw1En = ((u_csr.io.output.dmw1_reg_out(0) && u_csr.io.output.plv_reg_out === B(0, 2 bits)) ||
+        (u_csr.io.output.dmw1_reg_out(3) && u_csr.io.output.plv_reg_out === B(3, 2 bits))) &&
+        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw1_reg_out(31 downto 29)) && dataPgMode
       val dataCacopOpModeDi = (exe_stage.io.output.dcacop_op_en || exe_stage.io.output.icacop_op_en) &&
         ((exe_stage.io.output.cacop_op_mode === B(0, 2 bits)) ||
           (exe_stage.io.output.cacop_op_mode === B(1, 2 bits)))
@@ -515,10 +525,10 @@ case class Top() extends Component {
       addr_trans.io.input.invtlb_asid        := wb_stage.io.output.invtlb_asid
       addr_trans.io.input.invtlb_vpn         := wb_stage.io.output.invtlb_vpn
       addr_trans.io.input.invtlb_op          := wb_stage.io.output.invtlb_op
-      addr_trans.io.input.csr_dmw0           := u_csr.io.output.dmw0_out
-      addr_trans.io.input.csr_dmw1           := u_csr.io.output.dmw1_out
-      addr_trans.io.input.csr_da             := u_csr.io.output.da_out
-      addr_trans.io.input.csr_pg             := u_csr.io.output.pg_out
+      addr_trans.io.input.csr_dmw0           := u_csr.io.output.dmw0_reg_out
+      addr_trans.io.input.csr_dmw1           := u_csr.io.output.dmw1_reg_out
+      addr_trans.io.input.csr_da             := u_csr.io.output.da_reg_out
+      addr_trans.io.input.csr_pg             := u_csr.io.output.pg_reg_out
 
     }
 
