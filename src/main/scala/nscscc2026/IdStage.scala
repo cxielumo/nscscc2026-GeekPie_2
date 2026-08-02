@@ -1,7 +1,6 @@
 package nscscc2026
 
 import spinal.core._
-import spinal.lib._
 
 case class IdStage() extends Component {
   setDefinitionName("id_stage")
@@ -16,7 +15,6 @@ case class IdStage() extends Component {
       val id_btb_index = in Bits (CpuDefs.BTB_INDEX_WD bits)
       val id_btb_taken = in Bool ()
       val id_btb_en = in Bool ()
-      val id_icache_miss = in Bool ()
       val id_excp = in Bool ()
       val id_excp_num = in Bits (4 bits)
       val id_inst = in Bits (32 bits)
@@ -25,9 +23,7 @@ case class IdStage() extends Component {
       val id1_btb_index = in Bits (CpuDefs.BTB_INDEX_WD bits)
       val id1_btb_taken = in Bool ()
       val id1_btb_en = in Bool ()
-      val id1_icache_miss = in Bool ()
       val id1_excp = in Bool ()
-      val id1_excp_num = in Bits (4 bits)
       val id1_inst = in Bits (32 bits)
       val id1_pc = in Bits (32 bits)
       val exe_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
@@ -50,6 +46,7 @@ case class IdStage() extends Component {
       val wb_tlb_inst_stall = in Bool ()
       val has_int = in Bool ()
       val rd_csr_data = in Bits (32 bits)
+      val cpucfg_data = in Bits (32 bits)
       val csr_plv = in Bits (2 bits)
       val timer_64 = in Bits (64 bits)
       val csr_tid = in Bits (32 bits)
@@ -80,10 +77,6 @@ case class IdStage() extends Component {
       val exe_timer_64 = out Bits (64 bits)
       val exe_inst = out Bits (32 bits)
       val exe_idle = out Bool ()
-      val exe_br_pre_error = out Bool ()
-      val exe_br_pre = out Bool ()
-      val exe_icache_miss = out Bool ()
-      val exe_br_inst = out Bool ()
       val exe_preld = out Bool ()
       val exe_cacop = out Bool ()
       val exe_mem_sign_exted = out Bool ()
@@ -147,21 +140,8 @@ case class IdStage() extends Component {
       val id_slot1_src2_is_4 = out Bool ()
       val id_slot1_inst_ld_en = out Bits (8 bits)
       val id_slot1_inst_st_en = out Bits (8 bits)
-      val id_dual_issue_block = out Bits (8 bits)
-      val br_bus = out Bits (CpuDefs.BR_BUS_WD bits)
       val rd_csr_addr = out Bits (14 bits)
-      val btb_operate_en = out Bool ()
-      val btb_pop_ras = out Bool ()
-      val btb_push_ras = out Bool ()
-      val btb_add_entry = out Bool ()
-      val btb_delete_entry = out Bool ()
-      val btb_pre_error = out Bool ()
-      val btb_pre_right = out Bool ()
-      val btb_target_error = out Bool ()
-      val btb_right_orien = out Bool ()
-      val btb_right_target = out Bits (32 bits)
-      val btb_operate_pc = out Bits (32 bits)
-      val btb_operate_index = out Bits (CpuDefs.BTB_INDEX_WD bits)
+      val cpucfg_addr = out Bits (14 bits)
       val debug_rf_rdata1 = out Bits (32 bits)
       val rf_to_diff = out Vec(Bits(32 bits), 32)
     }
@@ -175,7 +155,6 @@ case class IdStage() extends Component {
   val id_btb_index   = if_to_id_reg.io.output.id_btb_index
   val id_btb_taken   = if_to_id_reg.io.output.id_btb_taken
   val id_btb_en      = if_to_id_reg.io.output.id_btb_en
-  val id_icache_miss = if_to_id_reg.io.output.id_icache_miss
   val id_excp        = if_to_id_reg.io.output.id_excp
   val id_excp_num    = if_to_id_reg.io.output.id_excp_num
   val id_inst        = if_to_id_reg.io.output.id_inst
@@ -185,9 +164,7 @@ case class IdStage() extends Component {
   val id1_btb_index   = if_to_id_reg.io.output.id1_btb_index
   val id1_btb_taken   = if_to_id_reg.io.output.id1_btb_taken
   val id1_btb_en      = if_to_id_reg.io.output.id1_btb_en
-  val id1_icache_miss = if_to_id_reg.io.output.id1_icache_miss
   val id1_excp        = if_to_id_reg.io.output.id1_excp
-  val id1_excp_num    = if_to_id_reg.io.output.id1_excp_num
   val id1_inst        = if_to_id_reg.io.output.id1_inst
   val id1_pc          = if_to_id_reg.io.output.id1_pc
 
@@ -406,7 +383,6 @@ case class IdStage() extends Component {
   val id1_load_op = id1_inst_ld_b | id1_inst_ld_h | id1_inst_ld_w | id1_inst_ld_bu | id1_inst_ld_hu
   val id1_store_op = id1_inst_st_b | id1_inst_st_h | id1_inst_st_w
   val id1_mem_op = id1_load_op | id1_store_op
-  val id1_can_use_slot0 = id1_simple_alu | id1_br_inst | id1_mem_op
   val id1_can_use_slot1 = id1_simple_alu | id1_mul | id1_div
 
   val id1_need_rj = id1_inst_add_w |
@@ -538,15 +514,6 @@ case class IdStage() extends Component {
   val id1_mem_sign_exted = id1_inst_ld_b | id1_inst_ld_h
   val id1_inst_ld_en = B(0, 3 bits) ## id1_inst_ld_w ## id1_inst_ld_hu ## id1_inst_ld_h ## id1_inst_ld_bu ## id1_inst_ld_b
   val id1_inst_st_en = B(0, 5 bits) ## id1_inst_st_w ## id1_inst_st_h ## id1_inst_st_b
-  val id1_br_to_btb = id1_inst_beq |
-                      id1_inst_bne |
-                      id1_inst_blt |
-                      id1_inst_bge |
-                      id1_inst_bltu |
-                      id1_inst_bgeu |
-                      id1_inst_bl |
-                      id1_inst_b |
-                      id1_inst_jirl
   val id1_bru_op = id1_inst_b ## id1_inst_bl ## id1_inst_jirl ## id1_inst_bgeu ## id1_inst_bltu ##
                    id1_inst_bge ## id1_inst_blt ## id1_inst_bne ## id1_inst_beq
 
@@ -717,7 +684,8 @@ case class IdStage() extends Component {
   val rdcnt_result = rdcnt_cat(31 downto 0)
 
   val csr_data = Mux(rdcnt_en, rdcnt_result,
-                 Mux(inst_sc_w, B(0, 31 bits) ## io.input.id_llbit, io.input.rd_csr_data))
+                 Mux(inst_sc_w, B(0, 31 bits) ## io.input.id_llbit,
+                   Mux(inst_cpucfg, io.input.cpucfg_data, io.input.rd_csr_data)))
 
   val res_from_csr = inst_csrrd | inst_csrwr | inst_csrxchg | inst_rdcntid_w | inst_rdcntvh_w | inst_rdcntvl_w | inst_sc_w | inst_cpucfg
   val csr_we       = inst_csrwr | inst_csrxchg
@@ -872,48 +840,46 @@ case class IdStage() extends Component {
                          inst_bgeu ||
                          inst_jirl
 
-  // exe stage first forward: {stall, value, value_forward_es}
+  // Forwarding result: {stall, value}.
   val rf1_forward_cat =
     Mux((rf_raddr1 === exe_forward_reg) && exe_forward_enable && inst_need_rj,
-        exe_dep_need_stall ## exe_forward_data ## exe_forward_data,
+        exe_dep_need_stall ## exe_forward_data,
     Mux((rf_raddr1 === exe1_forward_reg) && exe1_forward_enable && inst_need_rj,
-        exe1_dep_need_stall ## exe1_forward_data ## exe1_forward_data,
+        exe1_dep_need_stall ## exe1_forward_data,
     Mux((rf_raddr1 === exe2_forward_reg) && exe2_forward_enable && inst_need_rj,
-        exe2_dep_need_stall ## exe2_forward_data ## exe2_forward_data,
+        exe2_dep_need_stall ## exe2_forward_data,
     Mux((rf_raddr1 === mem_forward_reg) && mem_forward_enable && inst_need_rj,
-        (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data ## rf_rdata1,
+        (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data,
     Mux((rf_raddr1 === mem1_forward_reg) && mem1_forward_enable && inst_need_rj,
-        (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data ## rf_rdata1,
+        (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data,
     Mux((rf_raddr1 === mem2_forward_reg) && mem2_forward_enable && inst_need_rj,
-        mem2_dep_need_stall ## mem2_forward_data ## mem2_forward_data,
+        mem2_dep_need_stall ## mem2_forward_data,
     Mux((rf_raddr1 === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && inst_need_rj,
-        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data ## mem2_slot1_forward_data,
-        False ## rf_rdata1 ## rf_rdata1))))
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata1))))
     )))
-  val rf1_forward_stall   = rf1_forward_cat(64)
-  val rj_value            = rf1_forward_cat(63 downto 32)
-  val rj_value_forward_es = rf1_forward_cat(31 downto 0)
+  val rf1_forward_stall = rf1_forward_cat(32)
+  val rj_value          = rf1_forward_cat(31 downto 0)
 
   val rf2_forward_cat =
     Mux((rf_raddr2 === exe_forward_reg) && exe_forward_enable && inst_need_rkd,
-        exe_dep_need_stall ## exe_forward_data ## exe_forward_data,
+        exe_dep_need_stall ## exe_forward_data,
     Mux((rf_raddr2 === exe1_forward_reg) && exe1_forward_enable && inst_need_rkd,
-        exe1_dep_need_stall ## exe1_forward_data ## exe1_forward_data,
+        exe1_dep_need_stall ## exe1_forward_data,
     Mux((rf_raddr2 === exe2_forward_reg) && exe2_forward_enable && inst_need_rkd,
-        exe2_dep_need_stall ## exe2_forward_data ## exe2_forward_data,
+        exe2_dep_need_stall ## exe2_forward_data,
     Mux((rf_raddr2 === mem_forward_reg) && mem_forward_enable && inst_need_rkd,
-        (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data ## rf_rdata2,
+        (mem_dep_need_stall || br_need_reg_data) ## mem_forward_data,
     Mux((rf_raddr2 === mem1_forward_reg) && mem1_forward_enable && inst_need_rkd,
-        (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data ## rf_rdata2,
+        (mem1_dep_need_stall || br_need_reg_data) ## mem1_forward_data,
     Mux((rf_raddr2 === mem2_forward_reg) && mem2_forward_enable && inst_need_rkd,
-        mem2_dep_need_stall ## mem2_forward_data ## mem2_forward_data,
+        mem2_dep_need_stall ## mem2_forward_data,
     Mux((rf_raddr2 === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && inst_need_rkd,
-        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data ## mem2_slot1_forward_data,
-        False ## rf_rdata2 ## rf_rdata2))))
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata2))))
     )))
-  val rf2_forward_stall    = rf2_forward_cat(64)
-  val rkd_value            = rf2_forward_cat(63 downto 32)
-  val rkd_value_forward_es = rf2_forward_cat(31 downto 0)
+  val rf2_forward_stall = rf2_forward_cat(32)
+  val rkd_value         = rf2_forward_cat(31 downto 0)
 
   val rf3_forward_cat =
     Mux((id1_rj === exe_forward_reg) && exe_forward_enable && id1_need_rj,
@@ -955,15 +921,6 @@ case class IdStage() extends Component {
 
   val br_inst = br_need_reg_data || inst_bl || inst_b
 
-  val br_to_btb = inst_beq ||
-                  inst_bne ||
-                  inst_blt ||
-                  inst_bge ||
-                  inst_bltu ||
-                  inst_bgeu ||
-                  inst_bl ||
-                  inst_b ||
-                  inst_jirl
   val bru_op = inst_b ## inst_bl ## inst_jirl ## inst_bgeu ## inst_bltu ##
                inst_bge ## inst_blt ## inst_bne ## inst_beq
 
@@ -973,7 +930,8 @@ case class IdStage() extends Component {
   excp := excp_ipe | inst_syscall | inst_break | id_excp | excp_ine | io.input.has_int
   val excp_num = excp_ipe ## excp_ine ## inst_break ## inst_syscall ## id_excp_num ## io.input.has_int
 
-  io.output.rd_csr_addr := Mux(inst_cpucfg, (rj_value(13 downto 0).asUInt + U(0x00b0, 14 bits)).asBits, csr_idx)
+  io.output.rd_csr_addr := csr_idx
+  io.output.cpucfg_addr := (rj_value(13 downto 0).asUInt + U(0x00b0, 14 bits)).asBits
 
   // when cache operate icache, will refetch inst after this inst.
   val refetch = (inst_tlbwr || inst_tlbfill || inst_tlbrd || inst_invtlb || inst_ibar) && id_valid // this inst will change addr trans
@@ -1078,19 +1036,11 @@ case class IdStage() extends Component {
   val dbar_stall = inst_dbar && pipeline_no_empty
   val ibar_stall = inst_ibar && pipeline_no_empty
 
-  // pipeline handshake
-  val id_slot1_forward_stall = id_slot1_valid && (id1_can_use_slot1 || id1_can_use_slot0) && (rf3_forward_stall || rf4_forward_stall)
+  // Pipeline hazards for the queue head. Hazards on the second queued
+  // instruction only suppress dual issue; they must not block issuing head0.
   val slot2_pending_stall = exe2_dep_need_stall && exe2_forward_enable
   val slot2_ds0_div_busy_stall = inst_valid && mul_div_op(3 downto 2).orR && io.input.exe_slot2_busy
-  val slot2_ds1_div_busy_stall = id_slot1_valid && id1_div && io.input.exe_slot2_busy
   val slot2_ds0_waw_stall = slot2_pending_stall && gr_we && (dest =/= B(0, 5 bits)) && (dest === exe2_forward_reg)
-  val slot2_ds1_waw_stall = id_slot1_valid && slot2_pending_stall && id1_gr_we && (id1_dest =/= B(0, 5 bits)) && (id1_dest === exe2_forward_reg)
-  val id_ready_go    = !(rf2_forward_stall || rf1_forward_stall || id_slot1_forward_stall ||
-                         slot2_ds0_div_busy_stall || slot2_ds1_div_busy_stall ||
-                         slot2_ds0_waw_stall || slot2_ds1_waw_stall ||
-                         tlb_inst_stall || ibar_stall || dbar_stall) || excp
-  io.output.id_allowin     := if_to_id_reg.io.output.id_allowin
-  io.output.id_to_exe_valid := id_valid && id_ready_go && !io.input.br_flush
 
   val simple_alu = inst_add_w |
                    inst_sub_w |
@@ -1172,21 +1122,31 @@ case class IdStage() extends Component {
     B(CpuDefs.ISSUE_SLOT0, CpuDefs.ISSUE_SLOT_WD bits), ds1_natural_slot)
   val assigned_slots_different = lane0_issue_slot =/= lane1_issue_slot
   val mem_then_branch = (load_op || store_op) && id1_br_inst
-  val base_dual_issue_valid = id_valid &&
-                              id_slot1_valid &&
-                              id_ready_go &&
-                              !io.input.br_flush &&
-                              !id1_excp &&
-                              !id1_dep_on_ds0 &&
-                              !id1_waw_with_ds0
-  val id_slot1_issue_valid = base_dual_issue_valid &&
-                             ds0_issueable && ds1_issueable &&
-                             !ds0_div_blocked && !ds1_div_blocked &&
-                             assigned_slots_different &&
-                             !mem_then_branch
-  val id1_bad_slot = id1_excp ||
-                     !id_slot1_issue_valid
+  val sequentialPair = id_slot1_valid &&
+                       (id1_pc === (id_pc.asUInt + U(4, 32 bits)).asBits)
+  val slot2_ds1_waw_stall = slot2_pending_stall && id1_gr_we &&
+                            (id1_dest =/= B(0, 5 bits)) &&
+                            (id1_dest === exe2_forward_reg)
+  val dualIssueCandidate = sequentialPair &&
+                           !id1_excp &&
+                           !id1_dep_on_ds0 &&
+                           !id1_waw_with_ds0 &&
+                           ds0_issueable && ds1_issueable &&
+                           !ds0_div_blocked && !ds1_div_blocked &&
+                           !rf3_forward_stall && !rf4_forward_stall &&
+                           !slot2_ds1_waw_stall &&
+                           assigned_slots_different &&
+                           !mem_then_branch
 
+  val id_ready_go = !(rf2_forward_stall || rf1_forward_stall ||
+                       slot2_ds0_div_busy_stall || slot2_ds0_waw_stall ||
+                       tlb_inst_stall || ibar_stall || dbar_stall) || excp
+  val id_slot1_issue_valid = id_valid && dualIssueCandidate && id_ready_go &&
+                             !io.input.br_flush
+  val idAdvance = id_valid && id_ready_go && io.input.exe_allowin && !io.input.br_flush
+
+  io.output.id_allowin      := if_to_id_reg.io.output.id_allowin
+  io.output.id_to_exe_valid := id_valid && id_ready_go && !io.input.br_flush
   io.output.id_slot1_issue_valid := id_slot1_issue_valid
   io.output.exe_issue_slot       := lane0_issue_slot
   io.output.id_slot1_issue_slot  := lane1_issue_slot
@@ -1216,29 +1176,17 @@ case class IdStage() extends Component {
   io.output.id_slot1_src2_is_4   := id1_src2_is_4
   io.output.id_slot1_inst_ld_en  := id1_inst_ld_en
   io.output.id_slot1_inst_st_en  := id1_inst_st_en
-  io.output.id_dual_issue_block  := (!id_slot1_valid).asBits ##
-                             (!(ds0_issueable && ds1_issueable && assigned_slots_different && !mem_then_branch)).asBits ##
-                             id1_bad_slot.asBits ##
-                             id1_dep_on_ds0.asBits ##
-                             (!id_ready_go).asBits ##
-                             (!io.input.exe_allowin).asBits ##
-                             id1_icache_miss.asBits ##
-                             id1_excp_num.orR.asBits
-
   val flush_sign = io.input.excp_flush || io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush || io.input.br_flush
 
-  // btb
-  val btb_pre_error_flush = False
-
   if_to_id_reg.io.input.flush          := flush_sign
-  if_to_id_reg.io.input.id_advance     := id_ready_go && io.input.exe_allowin
+  if_to_id_reg.io.input.id_pop_count   := Mux(idAdvance,
+    Mux(id_slot1_issue_valid, U(2, 2 bits), U(1, 2 bits)), U(0, 2 bits))
   if_to_id_reg.io.input.if_to_id_valid := io.input.if_to_id_valid
   if_to_id_reg.io.input.id_slot1_valid := io.input.id_slot1_valid
   if_to_id_reg.io.input.id_btb_target  := io.input.id_btb_target
   if_to_id_reg.io.input.id_btb_index   := io.input.id_btb_index
   if_to_id_reg.io.input.id_btb_taken   := io.input.id_btb_taken
   if_to_id_reg.io.input.id_btb_en      := io.input.id_btb_en
-  if_to_id_reg.io.input.id_icache_miss := io.input.id_icache_miss
   if_to_id_reg.io.input.id_excp        := io.input.id_excp
   if_to_id_reg.io.input.id_excp_num    := io.input.id_excp_num
   if_to_id_reg.io.input.id_inst        := io.input.id_inst
@@ -1247,24 +1195,9 @@ case class IdStage() extends Component {
   if_to_id_reg.io.input.id1_btb_index   := io.input.id1_btb_index
   if_to_id_reg.io.input.id1_btb_taken   := io.input.id1_btb_taken
   if_to_id_reg.io.input.id1_btb_en      := io.input.id1_btb_en
-  if_to_id_reg.io.input.id1_icache_miss := io.input.id1_icache_miss
   if_to_id_reg.io.input.id1_excp        := io.input.id1_excp
-  if_to_id_reg.io.input.id1_excp_num    := io.input.id1_excp_num
   if_to_id_reg.io.input.id1_inst        := io.input.id1_inst
   if_to_id_reg.io.input.id1_pc          := io.input.id1_pc
-
-  io.output.btb_operate_en    := False
-  io.output.btb_operate_pc    := B(0, 32 bits)
-  io.output.btb_pop_ras       := False
-  io.output.btb_push_ras      := False
-  io.output.btb_add_entry     := False
-  io.output.btb_delete_entry  := False
-  io.output.btb_pre_error     := False
-  io.output.btb_target_error  := False
-  io.output.btb_pre_right     := False
-  io.output.btb_right_orien   := False
-  io.output.btb_right_target  := B(0, 32 bits)
-  io.output.btb_operate_index := B(0, CpuDefs.BTB_INDEX_WD bits)
 
   // difftest
   // ll ldw ldhu ldh ldbu ldb
@@ -1272,8 +1205,6 @@ case class IdStage() extends Component {
   // sc(llbit = 1) stw sth stb
   val inst_st_en = B(0, 4 bits) ## (io.input.id_llbit && inst_sc_w) ## inst_st_w ## inst_st_h ## inst_st_b
   val inst_csr_rstat_en = (inst_csrrd || inst_csrwr || inst_csrxchg) && (csr_idx.asUInt === 5)
-
-  io.output.br_bus := B(0, CpuDefs.BR_BUS_WD bits)
 
   io.output.exe_btb_target     := id_btb_target
   io.output.exe_btb_index      := id_btb_index
@@ -1287,10 +1218,6 @@ case class IdStage() extends Component {
   io.output.exe_timer_64       := io.input.timer_64
   io.output.exe_inst           := id_inst
   io.output.exe_idle           := inst_idle
-  io.output.exe_br_pre_error   := btb_pre_error_flush
-  io.output.exe_br_pre         := br_to_btb
-  io.output.exe_icache_miss    := id_icache_miss
-  io.output.exe_br_inst        := br_inst
   io.output.exe_preld          := inst_preld
   io.output.exe_cacop          := inst_valid_cacop
   io.output.exe_mem_sign_exted := mem_sign_exted

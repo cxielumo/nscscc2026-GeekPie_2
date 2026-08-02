@@ -87,7 +87,7 @@ case class Top() extends Component {
   )
 
   val core = new ClockingArea(cpuCd) {
-    val if_stage     = IfStage()
+    val if_stage     = PipelinedIfStage()
     val id_stage     = IdStage()
     val exe_stage    = ExeStage()
     val mem_stage    = MemStage()
@@ -98,7 +98,6 @@ case class Top() extends Component {
     val icache       = ICache()
     val dcache       = DCache()
     val btb          = Btb()
-    val perf_counter = PerfCounter()
 
     // ------------------------------------------------------------------ IF
     val ifConnect = new Area {
@@ -117,15 +116,9 @@ case class Top() extends Component {
       if_stage.io.input.idle_flush      := wb_stage.io.output.idle_flush
       if_stage.io.input.inst_addr_ok    := icache.io.output.addr_ok
       if_stage.io.input.inst_data_ok    := icache.io.output.data_ok
-      if_stage.io.input.icache_miss     := icache.io.output.cache_miss
       if_stage.io.input.inst_rdata      := icache.io.output.rdata
-      if_stage.io.input.inst_rdata_meta := icache.io.output.rdata_meta
       if_stage.io.input.inst_rdata_next := icache.io.output.rdata_next
-      if_stage.io.input.inst_rdata_next_meta := icache.io.output.rdata_next_meta
       if_stage.io.input.inst_rdata_next_valid := icache.io.output.rdata_next_valid
-      if_stage.io.input.inst_rdata_next2 := icache.io.output.rdata_next2
-      if_stage.io.input.inst_rdata_next2_meta := icache.io.output.rdata_next2_meta
-      if_stage.io.input.inst_rdata_next2_valid := icache.io.output.rdata_next2_valid
       if_stage.io.input.csr_pg          := u_csr.io.output.pg_out
       if_stage.io.input.csr_da          := u_csr.io.output.da_out
       if_stage.io.input.csr_dmw0        := u_csr.io.output.dmw0_out
@@ -137,10 +130,13 @@ case class Top() extends Component {
       if_stage.io.input.btb_taken       := btb.io.output.taken
       if_stage.io.input.btb_en          := btb.io.output.ret_en
       if_stage.io.input.btb_index       := btb.io.output.ret_index
+      if_stage.io.input.btb1_ret_pc     := btb.io.output.ret1_pc
+      if_stage.io.input.btb1_taken      := btb.io.output.taken1
+      if_stage.io.input.btb1_en         := btb.io.output.ret1_en
+      if_stage.io.input.btb1_index      := btb.io.output.ret1_index
       if_stage.io.input.inst_tlb_valid  := addr_trans.io.output.inst_tlb_valid
       if_stage.io.input.inst_tlb_found  := addr_trans.io.output.inst_tlb_found
       if_stage.io.input.inst_tlb_v      := addr_trans.io.output.inst_tlb_v
-      if_stage.io.input.inst_tlb_d      := addr_trans.io.output.inst_tlb_d
       if_stage.io.input.inst_tlb_mat    := addr_trans.io.output.inst_tlb_mat
       if_stage.io.input.inst_tlb_plv    := addr_trans.io.output.inst_tlb_plv
 
@@ -156,7 +152,6 @@ case class Top() extends Component {
       id_stage.io.input.id_btb_index := if_stage.io.output.id_btb_index
       id_stage.io.input.id_btb_taken := if_stage.io.output.id_btb_taken
       id_stage.io.input.id_btb_en := if_stage.io.output.id_btb_en
-      id_stage.io.input.id_icache_miss := if_stage.io.output.id_icache_miss
       id_stage.io.input.id_excp := if_stage.io.output.id_excp
       id_stage.io.input.id_excp_num := if_stage.io.output.id_excp_num
       id_stage.io.input.id_inst := if_stage.io.output.id_inst
@@ -165,9 +160,7 @@ case class Top() extends Component {
       id_stage.io.input.id1_btb_index := if_stage.io.output.id1_btb_index
       id_stage.io.input.id1_btb_taken := if_stage.io.output.id1_btb_taken
       id_stage.io.input.id1_btb_en := if_stage.io.output.id1_btb_en
-      id_stage.io.input.id1_icache_miss := if_stage.io.output.id1_icache_miss
       id_stage.io.input.id1_excp := if_stage.io.output.id1_excp
-      id_stage.io.input.id1_excp_num := if_stage.io.output.id1_excp_num
       id_stage.io.input.id1_inst := if_stage.io.output.id1_inst
       id_stage.io.input.id1_pc := if_stage.io.output.id1_pc
       id_stage.io.input.exe_to_id_forward_bus := exe_stage.io.output.exe_to_id_forward_bus
@@ -189,6 +182,7 @@ case class Top() extends Component {
       id_stage.io.input.wb_tlb_inst_stall    := wb_stage.io.output.tlb_inst_stall
       id_stage.io.input.has_int              := u_csr.io.output.has_int
       id_stage.io.input.rd_csr_data          := u_csr.io.output.rd_data
+      id_stage.io.input.cpucfg_data          := u_csr.io.output.cpucfg_data
       id_stage.io.input.csr_plv              := u_csr.io.output.plv_out
       id_stage.io.input.timer_64             := u_csr.io.output.timer_64_out
       id_stage.io.input.csr_tid              := u_csr.io.output.tid_out
@@ -221,10 +215,6 @@ case class Top() extends Component {
       exe_stage.io.input.exe_timer_64 := id_stage.io.output.exe_timer_64
       exe_stage.io.input.exe_inst := id_stage.io.output.exe_inst
       exe_stage.io.input.exe_idle := id_stage.io.output.exe_idle
-      exe_stage.io.input.exe_br_pre_error := id_stage.io.output.exe_br_pre_error
-      exe_stage.io.input.exe_br_pre := id_stage.io.output.exe_br_pre
-      exe_stage.io.input.exe_icache_miss := id_stage.io.output.exe_icache_miss
-      exe_stage.io.input.exe_br_inst := id_stage.io.output.exe_br_inst
       exe_stage.io.input.exe_preld := id_stage.io.output.exe_preld
       exe_stage.io.input.exe_cacop := id_stage.io.output.exe_cacop
       exe_stage.io.input.exe_mem_sign_exted := id_stage.io.output.exe_mem_sign_exted
@@ -318,11 +308,6 @@ case class Top() extends Component {
       mem_stage.io.input.mem_error_va := exe_stage.io.output.mem_error_va
       mem_stage.io.input.mem_idle := exe_stage.io.output.mem_idle
       mem_stage.io.input.mem_cacop := exe_stage.io.output.mem_cacop
-      mem_stage.io.input.mem_preld_inst := exe_stage.io.output.mem_preld_inst
-      mem_stage.io.input.mem_br_pre_error := exe_stage.io.output.mem_br_pre_error
-      mem_stage.io.input.mem_br_pre := exe_stage.io.output.mem_br_pre
-      mem_stage.io.input.mem_icache_miss := exe_stage.io.output.mem_icache_miss
-      mem_stage.io.input.mem_br_inst := exe_stage.io.output.mem_br_inst
       mem_stage.io.input.mem_icacop_op_en := exe_stage.io.output.mem_icacop_op_en
       mem_stage.io.input.mem_mem_sign_exted := exe_stage.io.output.mem_mem_sign_exted
       mem_stage.io.input.mem_invtlb_vpn := exe_stage.io.output.mem_invtlb_vpn
@@ -376,7 +361,6 @@ case class Top() extends Component {
       mem_stage.io.input.icacop_flush        := wb_stage.io.output.icacop_flush
       mem_stage.io.input.idle_flush          := wb_stage.io.output.idle_flush
       mem_stage.io.input.data_data_ok        := dcache.io.output.data_ok
-      mem_stage.io.input.dcache_miss         := dcache.io.output.cache_miss
       mem_stage.io.input.data_rdata          := dcache.io.output.rdata
       mem_stage.io.input.csr_pg              := u_csr.io.output.pg_out
       mem_stage.io.input.csr_da              := u_csr.io.output.da_out
@@ -386,9 +370,7 @@ case class Top() extends Component {
       mem_stage.io.input.csr_datm            := u_csr.io.output.datm_out
       mem_stage.io.input.disable_cache       := u_csr.io.output.disable_cache_out
       mem_stage.io.input.lladdr              := u_csr.io.output.lladdr_out
-      mem_stage.io.input.data_index_diff     := addr_trans.io.output.data_index
       mem_stage.io.input.data_tag_diff       := addr_trans.io.output.data_tag
-      mem_stage.io.input.data_offset_diff    := addr_trans.io.output.data_offset
       mem_stage.io.input.data_tlb_found      := addr_trans.io.output.data_tlb_found
       mem_stage.io.input.data_tlb_index      := addr_trans.io.output.data_tlb_index
       mem_stage.io.input.data_tlb_v          := addr_trans.io.output.data_tlb_v
@@ -416,12 +398,7 @@ case class Top() extends Component {
       wb_stage.io.input.wb_data_uc := mem_stage.io.output.wb_data_uc
       wb_stage.io.input.wb_paddr := mem_stage.io.output.wb_paddr
       wb_stage.io.input.wb_idle := mem_stage.io.output.wb_idle
-      wb_stage.io.input.wb_br_pre_error := mem_stage.io.output.wb_br_pre_error
-      wb_stage.io.input.wb_br_pre := mem_stage.io.output.wb_br_pre
-      wb_stage.io.input.wb_dcache_miss := mem_stage.io.output.wb_dcache_miss
       wb_stage.io.input.wb_access_mem := mem_stage.io.output.wb_access_mem
-      wb_stage.io.input.wb_icache_miss := mem_stage.io.output.wb_icache_miss
-      wb_stage.io.input.wb_br_inst := mem_stage.io.output.wb_br_inst
       wb_stage.io.input.wb_icacop_op_en := mem_stage.io.output.wb_icacop_op_en
       wb_stage.io.input.wb_invtlb_vpn := mem_stage.io.output.wb_invtlb_vpn
       wb_stage.io.input.wb_invtlb_asid := mem_stage.io.output.wb_invtlb_asid
@@ -461,7 +438,6 @@ case class Top() extends Component {
       wb_stage.io.input.wb_slot1_st_data := mem_stage.io.output.wb_slot1_st_data
       wb_stage.io.input.wb_slot1_ld_vaddr := mem_stage.io.output.wb_slot1_ld_vaddr
       wb_stage.io.input.wb_slot1_ld_paddr := mem_stage.io.output.wb_slot1_ld_paddr
-      wb_stage.io.input.wb_slot1_data_uc := mem_stage.io.output.wb_slot1_data_uc
       wb_stage.io.input.debug_break_point := io.input.break_point
 
     }
@@ -469,6 +445,7 @@ case class Top() extends Component {
     // ----------------------------------------------------------------- CSR
     val csrConnect = new Area {
       u_csr.io.input.rd_addr        := id_stage.io.output.rd_csr_addr
+      u_csr.io.input.cpucfg_addr    := id_stage.io.output.cpucfg_addr
       u_csr.io.input.csr_wr_en      := wb_stage.io.output.csr_wr_en
       u_csr.io.input.wr_addr        := wb_stage.io.output.wr_csr_addr
       u_csr.io.input.wr_data        := wb_stage.io.output.wr_csr_data
@@ -548,13 +525,10 @@ case class Top() extends Component {
     // -------------------------------------------------------------- icache
     val icacheConnect = new Area {
       icache.io.input.valid                := if_stage.io.output.inst_valid
-      icache.io.input.op                   := if_stage.io.output.inst_op
       icache.io.input.vaddr                := if_stage.io.output.inst_addr
       icache.io.input.index                := addr_trans.io.output.inst_index
       icache.io.input.tag                  := addr_trans.io.output.inst_tag
       icache.io.input.offset               := addr_trans.io.output.inst_offset
-      icache.io.input.wstrb                := if_stage.io.output.inst_wstrb
-      icache.io.input.wdata                := if_stage.io.output.inst_wdata
       icache.io.input.uncache_en           := if_stage.io.output.inst_uncache_en
       icache.io.input.icacop_op_en         := exe_stage.io.output.icacop_op_en
       icache.io.input.cacop_op_mode        := exe_stage.io.output.cacop_op_mode
@@ -566,13 +540,13 @@ case class Top() extends Component {
       icache.io.input.ret_valid            := axi_bridge.io.output.inst_ret_valid
       icache.io.input.ret_last             := axi_bridge.io.output.inst_ret_last
       icache.io.input.ret_data             := axi_bridge.io.output.inst_ret_data
-      icache.io.input.wr_rdy               := axi_bridge.io.output.inst_wr_rdy
       icache.io.input.buffer_flush         := exe_stage.io.output.br_bus(32) ||
                                                wb_stage.io.output.excp_flush ||
                                                wb_stage.io.output.ertn_flush ||
                                                wb_stage.io.output.refetch_flush ||
                                                wb_stage.io.output.icacop_flush ||
-                                               wb_stage.io.output.idle_flush
+                                               wb_stage.io.output.idle_flush ||
+                                               if_stage.io.output.frontend_flush
 
     }
 
@@ -590,11 +564,9 @@ case class Top() extends Component {
       dcache.io.input.uncache_en          := mem_stage.io.output.data_uncache_en
       dcache.io.input.dcacop_op_en        := exe_stage.io.output.dcacop_op_en
       dcache.io.input.cacop_op_mode       := exe_stage.io.output.cacop_op_mode
-      dcache.io.input.preld_hint          := exe_stage.io.output.preld_hint
       dcache.io.input.preld_en            := exe_stage.io.output.preld_en
       dcache.io.input.tlb_excp_cancel_req := mem_stage.io.output.tlb_excp_cancel_req
       dcache.io.input.sc_cancel_req       := mem_stage.io.output.sc_cancel_req
-      dcache.io.input.icache_unbusy       := icache.io.output.icache_unbusy
       dcache.io.input.rd_rdy              := axi_bridge.io.output.data_rd_rdy
       dcache.io.input.ret_valid           := axi_bridge.io.output.data_ret_valid
       dcache.io.input.ret_last            := axi_bridge.io.output.data_ret_last
@@ -606,6 +578,7 @@ case class Top() extends Component {
     // ----------------------------------------------------------------- btb
     val btbConnect = new Area {
       btb.io.input.fetch_pc      := if_stage.io.output.fetch_pc
+      btb.io.input.fetch_pc1     := (if_stage.io.output.fetch_pc.asUInt + U(4, 32 bits)).asBits
       btb.io.input.fetch_en      := if_stage.io.output.fetch_en
       btb.io.input.operate_en    := exe_stage.io.output.btb_operate_en
       btb.io.input.operate_pc    := exe_stage.io.output.btb_operate_pc
@@ -627,13 +600,10 @@ case class Top() extends Component {
       axi_bridge.io.input.arready := io.input.arready
       axi_bridge.io.input.rid     := io.input.rid
       axi_bridge.io.input.rdata   := io.input.rdata
-      axi_bridge.io.input.rresp   := io.input.rresp
       axi_bridge.io.input.rlast   := io.input.rlast
       axi_bridge.io.input.rvalid  := io.input.rvalid
       axi_bridge.io.input.awready := io.input.awready
       axi_bridge.io.input.wready  := io.input.wready
-      axi_bridge.io.input.bid     := io.input.bid
-      axi_bridge.io.input.bresp   := io.input.bresp
       axi_bridge.io.input.bvalid  := io.input.bvalid
 
     }
@@ -642,11 +612,6 @@ case class Top() extends Component {
       axi_bridge.io.input.inst_rd_req   := icache.io.output.rd_req
       axi_bridge.io.input.inst_rd_type  := icache.io.output.rd_type
       axi_bridge.io.input.inst_rd_addr  := icache.io.output.rd_addr
-      axi_bridge.io.input.inst_wr_req   := icache.io.output.wr_req
-      axi_bridge.io.input.inst_wr_type  := icache.io.output.wr_type
-      axi_bridge.io.input.inst_wr_addr  := icache.io.output.wr_addr
-      axi_bridge.io.input.inst_wr_wstrb := icache.io.output.wr_wstrb
-      axi_bridge.io.input.inst_wr_data  := icache.io.output.wr_data
       axi_bridge.io.input.data_rd_req   := dcache.io.output.rd_req
       axi_bridge.io.input.data_rd_type  := dcache.io.output.rd_type
       axi_bridge.io.input.data_rd_addr  := dcache.io.output.rd_addr
@@ -656,19 +621,6 @@ case class Top() extends Component {
       axi_bridge.io.input.data_wr_addr  := dcache.io.output.wr_addr
       axi_bridge.io.input.data_wr_wstrb := dcache.io.output.wr_wstrb
       axi_bridge.io.input.data_wr_data  := dcache.io.output.wr_data
-
-    }
-
-    // -------------------------------------------------------- perf counter
-    val perfCounterConnect = new Area {
-      perf_counter.io.input.commit_inst  := wb_stage.io.output.real_valid
-      perf_counter.io.input.commit_inst2 := wb_stage.io.output.real_valid2
-      perf_counter.io.input.br_inst      := wb_stage.io.output.real_br_inst
-      perf_counter.io.input.icache_miss  := wb_stage.io.output.real_icache_miss
-      perf_counter.io.input.dcache_miss  := wb_stage.io.output.real_dcache_miss
-      perf_counter.io.input.mem_inst     := wb_stage.io.output.real_mem_inst
-      perf_counter.io.input.br_pre       := wb_stage.io.output.real_br_pre
-      perf_counter.io.input.br_pre_error := wb_stage.io.output.real_br_pre_error
 
     }
 

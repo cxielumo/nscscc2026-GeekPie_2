@@ -1,7 +1,6 @@
 package nscscc2026
 
 import spinal.core._
-import spinal.lib._
 
 
 case class Csr(tlbnum: Int = 32) extends Component {
@@ -11,6 +10,7 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val rd_addr = in Bits (14 bits)
+      val cpucfg_addr = in Bits (14 bits)
       val csr_wr_en = in Bool ()
       val wr_addr = in Bits (14 bits)
       val wr_data = in Bits (32 bits)
@@ -42,6 +42,7 @@ case class Csr(tlbnum: Int = 32) extends Component {
 
     val output = new Bundle {
       val rd_data = out Bits (32 bits)
+      val cpucfg_data = out Bits (32 bits)
       val timer_64_out = out Bits (64 bits)
       val tid_out = out Bits (32 bits)
       val has_int = out Bool ()
@@ -124,7 +125,6 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val TLBRENTRY     = B(0x88,  14 bits)
   val DMW0          = B(0x180, 14 bits)
   val DMW1          = B(0x181, 14 bits)
-  val BRK           = B(0x100, 14 bits)
   val DISABLE_CACHE = B(0x101, 14 bits)
   val CPUCFG_1      = B(0xb1,  14 bits)
   val CPUCFG_2      = B(0xb2,  14 bits)
@@ -168,7 +168,6 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val csr_dmw1    = Reg(Bits(32 bits)) init (0)
   val csr_pgdl    = Reg(Bits(32 bits))          // no reset branch
   val csr_pgdh    = Reg(Bits(32 bits))          // no reset branch
-  val csr_brk     = Reg(Bits(32 bits)) init (0)
   val csr_disable_cache = Reg(Bits(32 bits)) init (0)
   val csr_cpucfg1  = Reg(Bits(32 bits)) init (B(0x1f1f4,    32 bits))
   val csr_cpucfg2  = Reg(Bits(32 bits)) init (B(0x0,        32 bits))
@@ -208,22 +207,18 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val asid_wen          = io.input.csr_wr_en & (io.input.wr_addr === ASID)
   val pgdl_wen          = io.input.csr_wr_en & (io.input.wr_addr === PGDL)
   val pgdh_wen          = io.input.csr_wr_en & (io.input.wr_addr === PGDH)
-  val pgd_wen           = io.input.csr_wr_en & (io.input.wr_addr === PGD)
-  val cpuid_wen         = io.input.csr_wr_en & (io.input.wr_addr === CPUID)
   val save0_wen         = io.input.csr_wr_en & (io.input.wr_addr === SAVE0)
   val save1_wen         = io.input.csr_wr_en & (io.input.wr_addr === SAVE1)
   val save2_wen         = io.input.csr_wr_en & (io.input.wr_addr === SAVE2)
   val save3_wen         = io.input.csr_wr_en & (io.input.wr_addr === SAVE3)
   val tid_wen           = io.input.csr_wr_en & (io.input.wr_addr === TID)
   val tcfg_wen          = io.input.csr_wr_en & (io.input.wr_addr === TCFG)
-  val tval_wen          = io.input.csr_wr_en & (io.input.wr_addr === TVAL)
   val cntc_wen          = io.input.csr_wr_en & (io.input.wr_addr === CNTC)
   val ticlr_wen         = io.input.csr_wr_en & (io.input.wr_addr === TICLR)
   val llbctl_wen        = io.input.csr_wr_en & (io.input.wr_addr === LLBCTL)
   val tlbrentry_wen     = io.input.csr_wr_en & (io.input.wr_addr === TLBRENTRY)
   val DMW0_wen          = io.input.csr_wr_en & (io.input.wr_addr === DMW0)
   val DMW1_wen          = io.input.csr_wr_en & (io.input.wr_addr === DMW1)
-  val BRK_wen           = io.input.csr_wr_en & (io.input.wr_addr === BRK)
   val disable_cache_wen = io.input.csr_wr_en & (io.input.wr_addr === DISABLE_CACHE)
 
   // csr_pgd = csr_badv[31] ? csr_pgdh : csr_pgdl
@@ -501,11 +496,6 @@ case class Csr(tlbnum: Int = 32) extends Component {
     csr_pgdh(31 downto 12) := io.input.wr_data(31 downto 12) // BASE
   }
 
-  // brk
-  when(BRK_wen) {
-    csr_brk := io.input.wr_data
-  }
-
   // disable_cache
   when(disable_cache_wen) {
     csr_disable_cache := io.input.wr_data
@@ -553,45 +543,72 @@ case class Csr(tlbnum: Int = 32) extends Component {
   io.output.datm_out      := csr_crmd(8 downto 7) // DATM
   io.output.ecode_out     := csr_estat(21 downto 16) // ECODE
 
-  // rd_data : one-hot address mux (default 0 == Verilog OR of {32{addr==X}} & reg)
-  io.output.rd_data := B(0, 32 bits)
-  switch(io.input.rd_addr) {
-    is(CRMD)    { io.output.rd_data := csr_crmd }
-    is(PRMD)    { io.output.rd_data := csr_prmd }
-    is(ECTL)    { io.output.rd_data := csr_ectl }
-    is(ESTAT)   { io.output.rd_data := csr_estat }
-    is(ERA)     { io.output.rd_data := csr_era }
-    is(BADV)    { io.output.rd_data := csr_badv }
-    is(EENTRY)  { io.output.rd_data := csr_eentry }
-    is(TLBIDX)  { io.output.rd_data := csr_tlbidx }
-    is(TLBEHI)  { io.output.rd_data := csr_tlbehi }
-    is(TLBELO0) { io.output.rd_data := csr_tlbelo0 }
-    is(TLBELO1) { io.output.rd_data := csr_tlbelo1 }
-    is(ASID)    { io.output.rd_data := csr_asid }
-    is(PGDL)    { io.output.rd_data := csr_pgdl }
-    is(PGDH)    { io.output.rd_data := csr_pgdh }
-    is(PGD)     { io.output.rd_data := csr_pgd }
-    is(CPUID)   { io.output.rd_data := csr_cpuid }
-    is(SAVE0)   { io.output.rd_data := csr_save0 }
-    is(SAVE1)   { io.output.rd_data := csr_save1 }
-    is(SAVE2)   { io.output.rd_data := csr_save2 }
-    is(SAVE3)   { io.output.rd_data := csr_save3 }
-    is(TID)     { io.output.rd_data := csr_tid }
-    is(TCFG)    { io.output.rd_data := csr_tcfg }
-    is(CNTC)    { io.output.rd_data := csr_cntc }
-    is(TICLR)   { io.output.rd_data := csr_ticlr }
-    is(LLBCTL)  { io.output.rd_data := csr_llbctl(31 downto 1) ## llbit }
-    is(TVAL)    { io.output.rd_data := csr_tval }
-    is(TLBRENTRY) { io.output.rd_data := csr_tlbrentry }
-    is(DMW0)    { io.output.rd_data := csr_dmw0 }
-    is(DMW1)    { io.output.rd_data := csr_dmw1 }
-    is(CPUCFG_1)  { io.output.rd_data := csr_cpucfg1 }
-    is(CPUCFG_2)  { io.output.rd_data := csr_cpucfg2 }
-    is(CPUCFG_10) { io.output.rd_data := csr_cpucfg10 }
-    is(CPUCFG_11) { io.output.rd_data := csr_cpucfg11 }
-    is(CPUCFG_12) { io.output.rd_data := csr_cpucfg12 }
-    is(CPUCFG_13) { io.output.rd_data := csr_cpucfg13 }
+  // Replicate the normal CSR address into small decode banks to limit its fanout.
+  val normalReadEntries = Seq(
+    CRMD          -> csr_crmd,
+    PRMD          -> csr_prmd,
+    ECTL          -> csr_ectl,
+    ESTAT         -> csr_estat,
+    ERA           -> csr_era,
+    BADV          -> csr_badv,
+    EENTRY        -> csr_eentry,
+    TLBIDX        -> csr_tlbidx,
+    TLBEHI        -> csr_tlbehi,
+    TLBELO0       -> csr_tlbelo0,
+    TLBELO1       -> csr_tlbelo1,
+    ASID          -> csr_asid,
+    PGDL          -> csr_pgdl,
+    PGDH          -> csr_pgdh,
+    PGD           -> csr_pgd,
+    CPUID         -> csr_cpuid,
+    SAVE0         -> csr_save0,
+    SAVE1         -> csr_save1,
+    SAVE2         -> csr_save2,
+    SAVE3         -> csr_save3,
+    TID           -> csr_tid,
+    TCFG          -> csr_tcfg,
+    CNTC          -> csr_cntc,
+    TICLR         -> csr_ticlr,
+    LLBCTL        -> (csr_llbctl(31 downto 1) ## llbit),
+    TVAL          -> csr_tval,
+    TLBRENTRY     -> csr_tlbrentry,
+    DMW0          -> csr_dmw0,
+    DMW1          -> csr_dmw1
+  )
+  val normalReadBankCount = 4
+  val normalReadEntriesPerBank = (normalReadEntries.length + normalReadBankCount - 1) / normalReadBankCount
+  val normalReadAddr = Vec(Bits(14 bits), normalReadBankCount)
+
+  for (bank <- 0 until normalReadBankCount) {
+    normalReadAddr(bank) := io.input.rd_addr
+    normalReadAddr(bank).addAttribute("keep", "true")
+    normalReadAddr(bank).addAttribute("max_fanout", "16")
   }
+
+  val normalReadBankData = (0 until normalReadBankCount).map { bank =>
+    val start = bank * normalReadEntriesPerBank
+    Tools.balancedBitsOr(normalReadEntries.slice(start, start + normalReadEntriesPerBank).map {
+      case (address, data) => Mux(normalReadAddr(bank) === address, data, B(0, 32 bits))
+    })
+  }
+  io.output.rd_data := Tools.balancedBitsOr(normalReadBankData)
+
+  // CPUCFG depends on forwarded rj_value, so keep it out of the normal CSR cone.
+  val cpucfgReadAddr = Bits(14 bits)
+  cpucfgReadAddr := io.input.cpucfg_addr
+  cpucfgReadAddr.addAttribute("keep", "true")
+  cpucfgReadAddr.addAttribute("max_fanout", "8")
+  val cpucfgReadEntries = Seq(
+    CPUCFG_1  -> csr_cpucfg1,
+    CPUCFG_2  -> csr_cpucfg2,
+    CPUCFG_10 -> csr_cpucfg10,
+    CPUCFG_11 -> csr_cpucfg11,
+    CPUCFG_12 -> csr_cpucfg12,
+    CPUCFG_13 -> csr_cpucfg13
+  )
+  io.output.cpucfg_data := Tools.balancedBitsOr(cpucfgReadEntries.map {
+    case (address, data) => Mux(cpucfgReadAddr === address, data, B(0, 32 bits))
+  })
 
   io.output.csr_crmd_diff      := csr_crmd
   io.output.csr_prmd_diff      := csr_prmd

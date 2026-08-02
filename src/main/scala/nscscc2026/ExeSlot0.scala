@@ -28,8 +28,6 @@ case class ExeSlot0() extends Component {
     }
 
     val output = new Bundle {
-      val exe_alu_src1 = out Bits(32 bits)
-      val exe_alu_src2 = out Bits(32 bits)
       val exe_result = out Bits(32 bits)
       val exe_csr_result = out Bits(32 bits)
       val access_mem = out Bool()
@@ -67,8 +65,6 @@ case class ExeSlot0() extends Component {
   u_agu.io.input.csr_vppn   := io.input.csr_vppn
   u_agu.io.input.req_en     := io.input.agu_req_en
 
-  io.output.exe_alu_src1 := exe_alu_src1
-  io.output.exe_alu_src2 := exe_alu_src2
   io.output.exe_result := Mux(io.input.exe_res_from_csr, io.input.exe_csr_data, exe_alu_result)
   io.output.exe_csr_result := Mux(io.input.exe_csr_mask, csr_mask_result, io.input.exe_rkd_value)
   io.output.access_mem := u_agu.io.output.access_mem

@@ -1,7 +1,6 @@
 package nscscc2026
 
 import spinal.core._
-import spinal.lib._
 
 abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boolean) extends Component {
   setDefinitionName(definitionName)

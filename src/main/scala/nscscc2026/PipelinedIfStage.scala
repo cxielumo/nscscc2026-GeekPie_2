@@ -1,0 +1,399 @@
+package nscscc2026
+
+import spinal.core._
+
+case class FetchRequestPayload() extends Bundle {
+  val pc       = Bits(32 bits)
+  val synthetic = Bool()
+  val excp     = Bool()
+  val excpNum  = Bits(4 bits)
+  val btbTarget = Bits(32 bits)
+  val btbIndex = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val btbTaken = Bool()
+  val btbEn    = Bool()
+  val btb1Target = Bits(32 bits)
+  val btb1Index = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val btb1Taken = Bool()
+  val btb1En    = Bool()
+  val fetchTwo = Bool()
+}
+
+/**
+  * Decoupled pre-IF/IF pipeline.
+  *
+  * The BTB result advances the request PC one cycle after a request is
+  * accepted. Request descriptors remain in order until the registered ICache
+  * response arrives. A response FIFO absorbs downstream stalls.
+  */
+case class PipelinedIfStage() extends Component {
+  setDefinitionName("if_stage")
+  noIoPrefix()
+
+  val io = new Bundle {
+    val input = new Bundle {
+      val id_allowin = in Bool()
+      val br_bus = in Bits(CpuDefs.BR_BUS_WD bits)
+      val excp_flush = in Bool()
+      val ertn_flush = in Bool()
+      val refetch_flush = in Bool()
+      val icacop_flush = in Bool()
+      val wb_pc = in Bits(32 bits)
+      val csr_eentry = in Bits(32 bits)
+      val csr_era = in Bits(32 bits)
+      val excp_tlbrefill = in Bool()
+      val csr_tlbrentry = in Bits(32 bits)
+      val has_int = in Bool()
+      val idle_flush = in Bool()
+      val inst_addr_ok = in Bool()
+      val inst_data_ok = in Bool()
+      val inst_rdata = in Bits(32 bits)
+      val inst_rdata_next = in Bits(32 bits)
+      val inst_rdata_next_valid = in Bool()
+      val csr_pg = in Bool()
+      val csr_da = in Bool()
+      val csr_dmw0 = in Bits(32 bits)
+      val csr_dmw1 = in Bits(32 bits)
+      val csr_plv = in Bits(2 bits)
+      val csr_datf = in Bits(2 bits)
+      val disable_cache = in Bool()
+      val btb_ret_pc = in Bits(32 bits)
+      val btb_taken = in Bool()
+      val btb_en = in Bool()
+      val btb_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
+      val btb1_ret_pc = in Bits(32 bits)
+      val btb1_taken = in Bool()
+      val btb1_en = in Bool()
+      val btb1_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
+      val inst_tlb_valid = in Bool()
+      val inst_tlb_found = in Bool()
+      val inst_tlb_v = in Bool()
+      val inst_tlb_mat = in Bits(2 bits)
+      val inst_tlb_plv = in Bits(2 bits)
+    }
+
+    val output = new Bundle {
+      val if_to_id_valid = out Bool()
+      val id_slot1_valid = out Bool()
+      val id_btb_target = out Bits(32 bits)
+      val id_btb_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
+      val id_btb_taken = out Bool()
+      val id_btb_en = out Bool()
+      val id_excp = out Bool()
+      val id_excp_num = out Bits(4 bits)
+      val id_inst = out Bits(32 bits)
+      val id_pc = out Bits(32 bits)
+      val id1_btb_target = out Bits(32 bits)
+      val id1_btb_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
+      val id1_btb_taken = out Bool()
+      val id1_btb_en = out Bool()
+      val id1_excp = out Bool()
+      val id1_inst = out Bits(32 bits)
+      val id1_pc = out Bits(32 bits)
+      val inst_valid = out Bool()
+      val inst_uncache_en = out Bool()
+      val tlb_excp_cancel_req = out Bool()
+      val fetch_pc = out Bits(32 bits)
+      val fetch_en = out Bool()
+      val inst_addr = out Bits(32 bits)
+      val inst_tlb_addr = out Bits(32 bits)
+      val inst_addr_trans_en = out Bool()
+      val dmw0_en = out Bool()
+      val dmw1_en = out Bool()
+      val frontend_flush = out Bool()
+    }
+  }
+
+  private val RequestDepth = 4
+  private val RequestPtrWidth = log2Up(RequestDepth)
+  private val ResponseDepth = 8
+  private val ResponsePtrWidth = log2Up(ResponseDepth)
+
+  val requests = Vec.fill(RequestDepth)(Reg(FetchRequestPayload()).initZero())
+  val requestReadPtr = Reg(UInt(RequestPtrWidth bits)) init 0
+  val requestWritePtr = Reg(UInt(RequestPtrWidth bits)) init 0
+  val requestCount = Reg(UInt(log2Up(RequestDepth + 1) bits)) init 0
+
+  val responses = Vec.fill(ResponseDepth)(Reg(IfToIdPayload()).initZero())
+  val responseReadPtr = Reg(UInt(ResponsePtrWidth bits)) init 0
+  val responseWritePtr = Reg(UInt(ResponsePtrWidth bits)) init 0
+  val responseCount = Reg(UInt(log2Up(ResponseDepth + 1) bits)) init 0
+
+  val idleLock = Reg(Bool()) init False
+  val frontendLock = Reg(Bool()) init False
+
+  // A stored candidate is used after reset, redirects, or request backpressure.
+  val storedCandidatePc = Reg(Bits(32 bits)) init B(0x1c000000L, 32 bits)
+  val storedCandidateValid = Reg(Bool()) init True
+
+  // BTB and ITLB both return one cycle after cacheIssue.
+  val predictionValid = Reg(Bool()) init False
+  val predictionBasePc = Reg(Bits(32 bits)) init 0
+  val resultWritePtr = Reg(UInt(RequestPtrWidth bits)) init 0
+  val resultAddrTrans = Reg(Bool()) init False
+  val resultDirectUncache = Reg(Bool()) init False
+
+  val branchFlush = io.input.br_bus(32)
+  val branchTarget = io.input.br_bus(31 downto 0)
+  val pipeFlush = io.input.excp_flush || io.input.ertn_flush ||
+    io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush
+  val externalFlush = pipeFlush || branchFlush
+
+  val excpEntry = Mux(io.input.excp_tlbrefill, io.input.csr_tlbrentry, io.input.csr_eentry)
+  val wbPcPlus4 = (io.input.wb_pc.asUInt + U(4, 32 bits)).asBits
+  val pipeEntry = Mux(io.input.ertn_flush, io.input.csr_era, wbPcPlus4)
+  val redirectPc = Mux(io.input.excp_flush, excpEntry,
+    Mux(io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush,
+      pipeEntry, branchTarget))
+
+  val resultTranslationUncache = resultDirectUncache ||
+    (predictionValid && resultAddrTrans && io.input.inst_tlb_mat === B(0, 2 bits))
+  // A cacheable request can provide two words unless its first word is the
+  // final bank of the line. Cross-line fetch remains a conservative +4.
+  val resultFetchTwo = predictionValid &&
+    !predictionBasePc(3 downto 2).andR && !resultTranslationUncache
+  val predictedFallThrough = Mux(resultFetchTwo, U(8, 32 bits), U(4, 32 bits))
+  val predictedPc = Mux(io.input.btb_en && io.input.btb_taken,
+    io.input.btb_ret_pc,
+    Mux(resultFetchTwo && io.input.btb1_en && io.input.btb1_taken,
+      io.input.btb1_ret_pc, (predictionBasePc.asUInt + predictedFallThrough).asBits))
+  val candidateFromStored = storedCandidateValid
+  val candidateValid = storedCandidateValid || predictionValid
+  val candidatePc = Mux(candidateFromStored, storedCandidatePc, predictedPc)
+
+  val pagingMode = io.input.csr_pg && !io.input.csr_da
+  val directMode = io.input.csr_da && !io.input.csr_pg
+  val candidateDmw0 = ((io.input.csr_dmw0(0) && io.input.csr_plv === B(0, 2 bits)) ||
+    (io.input.csr_dmw0(3) && io.input.csr_plv === B(3, 2 bits))) &&
+    (candidatePc(31 downto 29) === io.input.csr_dmw0(31 downto 29)) && pagingMode
+  val candidateDmw1 = ((io.input.csr_dmw1(0) && io.input.csr_plv === B(0, 2 bits)) ||
+    (io.input.csr_dmw1(3) && io.input.csr_plv === B(3, 2 bits))) &&
+    (candidatePc(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pagingMode
+  val candidateAddrTrans = pagingMode && !candidateDmw0 && !candidateDmw1
+  val candidateAdef = candidatePc(1 downto 0).orR
+
+  val tlbExcpTlbr = predictionValid && resultAddrTrans &&
+    io.input.inst_tlb_valid && !io.input.inst_tlb_found
+  val tlbExcpPif = predictionValid && resultAddrTrans &&
+    io.input.inst_tlb_valid && !io.input.inst_tlb_v
+  val tlbExcpPpi = predictionValid && resultAddrTrans && io.input.inst_tlb_valid &&
+    (io.input.csr_plv.asUInt > io.input.inst_tlb_plv.asUInt)
+  val resultTlbExcp = tlbExcpTlbr || tlbExcpPif || tlbExcpPpi
+  val resultTlbExcpNum = tlbExcpPpi ## tlbExcpPif ## tlbExcpTlbr ## False
+
+  val totalBuffered = requestCount.resize(5) + responseCount.resize(5)
+  val hasCredit = totalBuffered < U(ResponseDepth, 5 bits)
+  val fetchRepair = Bool()
+  val issueAllowed = candidateValid && hasCredit && !externalFlush &&
+    !frontendLock && !idleLock && !resultTlbExcp && !fetchRepair
+  val cacheIssueValid = issueAllowed && !candidateAdef
+  val cacheIssue = cacheIssueValid && io.input.inst_addr_ok
+  val syntheticIssue = issueAllowed && candidateAdef
+  val requestAllocate = cacheIssue || syntheticIssue
+
+  val requestHead = FetchRequestPayload()
+  requestHead := requests(0)
+  switch(requestReadPtr) {
+    is(1) { requestHead := requests(1) }
+    is(2) { requestHead := requests(2) }
+    is(3) { requestHead := requests(3) }
+  }
+
+  val responseSpace = responseCount =/= ResponseDepth
+  val requestReady = requestCount =/= 0 &&
+    (requestHead.synthetic || io.input.inst_data_ok)
+  val requestPop = requestReady && responseSpace && !externalFlush
+  val responseHasSecond = requestHead.fetchTwo && io.input.inst_rdata_next_valid &&
+    !requestHead.btbTaken && !requestHead.synthetic && !requestHead.excp
+  // Cache misses can acknowledge the requested beat before the following word
+  // is available. Repair only that rare fetch-width mismatch.
+  fetchRepair := requestPop && requestHead.fetchTwo &&
+    !io.input.inst_rdata_next_valid && !requestHead.btbTaken &&
+    !requestHead.synthetic && !requestHead.excp
+
+  io.output.frontend_flush := fetchRepair
+
+  val incomingResponse = IfToIdPayload()
+  incomingResponse.id_slot1_valid := responseHasSecond
+  incomingResponse.id_btb_target := requestHead.btbTarget
+  incomingResponse.id_btb_index := requestHead.btbIndex
+  incomingResponse.id_btb_taken := requestHead.btbTaken
+  incomingResponse.id_btb_en := requestHead.btbEn
+  incomingResponse.id_excp := requestHead.excp
+  incomingResponse.id_excp_num := requestHead.excpNum
+  incomingResponse.id_inst := Mux(requestHead.synthetic, B(0, 32 bits), io.input.inst_rdata)
+  incomingResponse.id_pc := requestHead.pc
+  incomingResponse.id1_btb_target := requestHead.btb1Target
+  incomingResponse.id1_btb_index := requestHead.btb1Index
+  incomingResponse.id1_btb_taken := requestHead.btb1Taken
+  incomingResponse.id1_btb_en := requestHead.btb1En
+  incomingResponse.id1_excp := False
+  incomingResponse.id1_inst := io.input.inst_rdata_next
+  incomingResponse.id1_pc := (requestHead.pc.asUInt + U(4, 32 bits)).asBits
+
+  val responseHead = IfToIdPayload()
+  responseHead := responses(0)
+  switch(responseReadPtr) {
+    is(1) { responseHead := responses(1) }
+    is(2) { responseHead := responses(2) }
+    is(3) { responseHead := responses(3) }
+    is(4) { responseHead := responses(4) }
+    is(5) { responseHead := responses(5) }
+    is(6) { responseHead := responses(6) }
+    is(7) { responseHead := responses(7) }
+  }
+
+  val storedResponseValid = responseCount =/= 0
+  val directResponseValid = requestPop && !storedResponseValid
+  val visibleResponse = IfToIdPayload()
+  visibleResponse := incomingResponse
+  when(storedResponseValid) {
+    visibleResponse := responseHead
+  }
+
+  val responsePop = storedResponseValid && io.input.id_allowin
+  val responseBypass = directResponseValid && io.input.id_allowin
+  val responseEnqueue = requestPop && !responseBypass
+
+  // Request descriptor FIFO and one-cycle BTB/ITLB result write-back.
+  when(externalFlush || fetchRepair) {
+    requestReadPtr := 0
+    requestWritePtr := 0
+    requestCount := 0
+  } otherwise {
+    when(requestAllocate) {
+      requests(requestWritePtr).pc := candidatePc
+      requests(requestWritePtr).synthetic := syntheticIssue
+      requests(requestWritePtr).excp := syntheticIssue
+      requests(requestWritePtr).excpNum := Mux(syntheticIssue, B"4'b0001", B"4'b0000")
+      requests(requestWritePtr).btbTarget := B(0, 32 bits)
+      requests(requestWritePtr).btbIndex := B(0, CpuDefs.BTB_INDEX_WD bits)
+      requests(requestWritePtr).btbTaken := False
+      requests(requestWritePtr).btbEn := False
+      requests(requestWritePtr).btb1Target := B(0, 32 bits)
+      requests(requestWritePtr).btb1Index := B(0, CpuDefs.BTB_INDEX_WD bits)
+      requests(requestWritePtr).btb1Taken := False
+      requests(requestWritePtr).btb1En := False
+      requests(requestWritePtr).fetchTwo := False
+      requestWritePtr := requestWritePtr + 1
+    }
+
+    when(predictionValid) {
+      requests(resultWritePtr).btbTarget := io.input.btb_ret_pc
+      requests(resultWritePtr).btbIndex := io.input.btb_index
+      requests(resultWritePtr).btbTaken := io.input.btb_taken
+      requests(resultWritePtr).btbEn := io.input.btb_en
+      requests(resultWritePtr).btb1Target := io.input.btb1_ret_pc
+      requests(resultWritePtr).btb1Index := io.input.btb1_index
+      requests(resultWritePtr).btb1Taken := io.input.btb1_taken
+      requests(resultWritePtr).btb1En := io.input.btb1_en
+      requests(resultWritePtr).fetchTwo := resultFetchTwo
+      requests(resultWritePtr).excp := resultTlbExcp
+      requests(resultWritePtr).excpNum := resultTlbExcpNum
+    }
+
+    when(requestPop) {
+      requestReadPtr := requestReadPtr + 1
+    }
+
+    switch(requestPop ## requestAllocate) {
+      is(B"2'b01") { requestCount := requestCount + 1 }
+      is(B"2'b10") { requestCount := requestCount - 1 }
+    }
+  }
+
+  // Bypass an empty response FIFO to avoid adding another cycle on the normal
+  // path. The FIFO still absorbs all downstream stalls.
+  when(externalFlush) {
+    responseReadPtr := 0
+    responseWritePtr := 0
+    responseCount := 0
+  } otherwise {
+    when(responseEnqueue) {
+      responses(responseWritePtr) := incomingResponse
+      responseWritePtr := responseWritePtr + 1
+    }
+    when(responsePop) {
+      responseReadPtr := responseReadPtr + 1
+    }
+    switch(responsePop ## responseEnqueue) {
+      is(B"2'b01") { responseCount := responseCount + 1 }
+      is(B"2'b10") { responseCount := responseCount - 1 }
+    }
+  }
+
+  // PC generation and prediction pipeline.
+  when(externalFlush) {
+    storedCandidatePc := redirectPc
+    storedCandidateValid := True
+    predictionValid := False
+    frontendLock := False
+  } elsewhen(fetchRepair) {
+    storedCandidatePc := (requestHead.pc.asUInt + U(4, 32 bits)).asBits
+    storedCandidateValid := True
+    predictionValid := False
+    frontendLock := False
+  } elsewhen(resultTlbExcp) {
+    storedCandidateValid := False
+    predictionValid := False
+    frontendLock := True
+  } otherwise {
+    predictionValid := cacheIssue
+    when(cacheIssue) {
+      predictionBasePc := candidatePc
+      resultWritePtr := requestWritePtr
+      resultAddrTrans := candidateAddrTrans
+      resultDirectUncache :=
+        (directMode && io.input.csr_datf === B(0, 2 bits)) ||
+        (candidateDmw0 && io.input.csr_dmw0(5 downto 4) === B(0, 2 bits)) ||
+        (candidateDmw1 && io.input.csr_dmw1(5 downto 4) === B(0, 2 bits)) ||
+        io.input.disable_cache
+    }
+
+    when(requestAllocate && candidateFromStored) {
+      storedCandidateValid := False
+    }
+    when(predictionValid && !cacheIssue) {
+      storedCandidatePc := predictedPc
+      storedCandidateValid := True
+    }
+    when(syntheticIssue) {
+      storedCandidateValid := False
+      frontendLock := True
+    }
+  }
+
+  when(io.input.idle_flush && !io.input.has_int) {
+    idleLock := True
+  } elsewhen(io.input.has_int) {
+    idleLock := False
+  }
+
+  io.output.if_to_id_valid := storedResponseValid || directResponseValid
+  io.output.id_slot1_valid := visibleResponse.id_slot1_valid
+  io.output.id_btb_target := visibleResponse.id_btb_target
+  io.output.id_btb_index := visibleResponse.id_btb_index
+  io.output.id_btb_taken := visibleResponse.id_btb_taken
+  io.output.id_btb_en := visibleResponse.id_btb_en
+  io.output.id_excp := visibleResponse.id_excp
+  io.output.id_excp_num := visibleResponse.id_excp_num
+  io.output.id_inst := visibleResponse.id_inst
+  io.output.id_pc := visibleResponse.id_pc
+  io.output.id1_btb_target := visibleResponse.id1_btb_target
+  io.output.id1_btb_index := visibleResponse.id1_btb_index
+  io.output.id1_btb_taken := visibleResponse.id1_btb_taken
+  io.output.id1_btb_en := visibleResponse.id1_btb_en
+  io.output.id1_excp := visibleResponse.id1_excp
+  io.output.id1_inst := visibleResponse.id1_inst
+  io.output.id1_pc := visibleResponse.id1_pc
+
+  io.output.inst_valid := cacheIssueValid
+  io.output.inst_uncache_en := resultTranslationUncache
+  io.output.tlb_excp_cancel_req := resultTlbExcp
+  io.output.fetch_pc := candidatePc
+  io.output.fetch_en := cacheIssue
+  io.output.inst_addr := candidatePc
+  io.output.inst_tlb_addr := candidatePc
+  io.output.inst_addr_trans_en := candidateAddrTrans
+  io.output.dmw0_en := candidateDmw0
+  io.output.dmw1_en := candidateDmw1
+}

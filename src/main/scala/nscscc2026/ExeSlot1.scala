@@ -20,8 +20,6 @@ case class ExeSlot1() extends Component {
 
     val output = new Bundle {
       val exe_slot1_result = out Bits(32 bits)
-      val exe_mul_enable = out Bool()
-      val exe_mul_div_sign = out Bool()
       val mul_result = out Bits(64 bits)
     }
   }
@@ -41,7 +39,5 @@ case class ExeSlot1() extends Component {
     Mux(io.input.exe_mul_div_op(0), u_mul.io.output.result(31 downto 0), B(0, 32 bits)) |
     Mux(io.input.exe_mul_div_op(1), u_mul.io.output.result(63 downto 32), B(0, 32 bits)) |
     Mux(!io.input.exe_mul_div_op(0) && !io.input.exe_mul_div_op(1), u_alu.io.output.alu_result, B(0, 32 bits))
-  io.output.exe_mul_enable := io.input.exe_mul_div_op(0) | io.input.exe_mul_div_op(1)
-  io.output.exe_mul_div_sign := io.input.exe_mul_div_sign
   io.output.mul_result := u_mul.io.output.result
 }

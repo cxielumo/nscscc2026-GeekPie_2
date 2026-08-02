@@ -21,9 +21,6 @@ case class Bru() extends Component {
     }
 
     val output = new Bundle {
-      val br_inst = out Bool()
-      val taken = out Bool()
-      val target = out Bits(32 bits)
       val flush = out Bool()
       val flush_target = out Bits(32 bits)
       val btb_operate_en = out Bool()
@@ -80,9 +77,6 @@ case class Bru() extends Component {
   val preRight = brInst && io.input.pred_en && !(io.input.pred_taken ^ taken)
   val flush = addEntry || deleteEntry || preError || targetError
 
-  io.output.br_inst      := brInst
-  io.output.taken        := taken
-  io.output.target       := target
   io.output.flush        := io.input.valid && flush
   io.output.flush_target := Mux(taken, target, seqTarget)
 

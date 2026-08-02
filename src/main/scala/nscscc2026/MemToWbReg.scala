@@ -21,12 +21,7 @@ case class MemToWbReg() extends Component {
       val wb_data_uc = in Bool()
       val wb_paddr = in Bits(32 bits)
       val wb_idle = in Bool()
-      val wb_br_pre_error = in Bool()
-      val wb_br_pre = in Bool()
-      val wb_dcache_miss = in Bool()
       val wb_access_mem = in Bool()
-      val wb_icache_miss = in Bool()
-      val wb_br_inst = in Bool()
       val wb_icacop_op_en = in Bool()
       val wb_invtlb_vpn = in Bits(19 bits)
       val wb_invtlb_asid = in Bits(10 bits)
@@ -66,7 +61,6 @@ case class MemToWbReg() extends Component {
       val wb_slot1_st_data = in Bits(32 bits)
       val wb_slot1_ld_vaddr = in Bits(32 bits)
       val wb_slot1_ld_paddr = in Bits(32 bits)
-      val wb_slot1_data_uc = in Bool()
     }
 
     val output = new Bundle {
@@ -84,12 +78,7 @@ case class MemToWbReg() extends Component {
       val wb_data_uc = out Bool()
       val wb_paddr = out Bits(32 bits)
       val wb_idle = out Bool()
-      val wb_br_pre_error = out Bool()
-      val wb_br_pre = out Bool()
-      val wb_dcache_miss = out Bool()
       val wb_access_mem = out Bool()
-      val wb_icache_miss = out Bool()
-      val wb_br_inst = out Bool()
       val wb_icacop_op_en = out Bool()
       val wb_invtlb_vpn = out Bits(19 bits)
       val wb_invtlb_asid = out Bits(10 bits)
@@ -129,7 +118,6 @@ case class MemToWbReg() extends Component {
       val wb_slot1_st_data = out Bits(32 bits)
       val wb_slot1_ld_vaddr = out Bits(32 bits)
       val wb_slot1_ld_paddr = out Bits(32 bits)
-      val wb_slot1_data_uc = out Bool()
     }
   }
 
@@ -147,12 +135,7 @@ case class MemToWbReg() extends Component {
   val wb_data_uc = Reg(Bool()) init False
   val wb_paddr = Reg(Bits(32 bits)) init 0
   val wb_idle = Reg(Bool()) init False
-  val wb_br_pre_error = Reg(Bool()) init False
-  val wb_br_pre = Reg(Bool()) init False
-  val wb_dcache_miss = Reg(Bool()) init False
   val wb_access_mem = Reg(Bool()) init False
-  val wb_icache_miss = Reg(Bool()) init False
-  val wb_br_inst = Reg(Bool()) init False
   val wb_icacop_op_en = Reg(Bool()) init False
   val wb_invtlb_vpn = Reg(Bits(19 bits)) init 0
   val wb_invtlb_asid = Reg(Bits(10 bits)) init 0
@@ -192,7 +175,6 @@ case class MemToWbReg() extends Component {
   val wb_slot1_st_data = Reg(Bits(32 bits)) init 0
   val wb_slot1_ld_vaddr = Reg(Bits(32 bits)) init 0
   val wb_slot1_ld_paddr = Reg(Bits(32 bits)) init 0
-  val wb_slot1_data_uc = Reg(Bool()) init False
 
   when(io.input.flush) {
     wb_valid := False
@@ -215,12 +197,7 @@ case class MemToWbReg() extends Component {
     wb_data_uc := io.input.wb_data_uc
     wb_paddr := io.input.wb_paddr
     wb_idle := io.input.wb_idle
-    wb_br_pre_error := io.input.wb_br_pre_error
-    wb_br_pre := io.input.wb_br_pre
-    wb_dcache_miss := io.input.wb_dcache_miss
     wb_access_mem := io.input.wb_access_mem
-    wb_icache_miss := io.input.wb_icache_miss
-    wb_br_inst := io.input.wb_br_inst
     wb_icacop_op_en := io.input.wb_icacop_op_en
     wb_invtlb_vpn := io.input.wb_invtlb_vpn
     wb_invtlb_asid := io.input.wb_invtlb_asid
@@ -260,7 +237,6 @@ case class MemToWbReg() extends Component {
     wb_slot1_st_data := io.input.wb_slot1_st_data
     wb_slot1_ld_vaddr := io.input.wb_slot1_ld_vaddr
     wb_slot1_ld_paddr := io.input.wb_slot1_ld_paddr
-    wb_slot1_data_uc := io.input.wb_slot1_data_uc
   }
 
   io.output.wb_valid := wb_valid
@@ -277,12 +253,7 @@ case class MemToWbReg() extends Component {
   io.output.wb_data_uc := wb_data_uc
   io.output.wb_paddr := wb_paddr
   io.output.wb_idle := wb_idle
-  io.output.wb_br_pre_error := wb_br_pre_error
-  io.output.wb_br_pre := wb_br_pre
-  io.output.wb_dcache_miss := wb_dcache_miss
   io.output.wb_access_mem := wb_access_mem
-  io.output.wb_icache_miss := wb_icache_miss
-  io.output.wb_br_inst := wb_br_inst
   io.output.wb_icacop_op_en := wb_icacop_op_en
   io.output.wb_invtlb_vpn := wb_invtlb_vpn
   io.output.wb_invtlb_asid := wb_invtlb_asid
@@ -322,5 +293,4 @@ case class MemToWbReg() extends Component {
   io.output.wb_slot1_st_data := wb_slot1_st_data
   io.output.wb_slot1_ld_vaddr := wb_slot1_ld_vaddr
   io.output.wb_slot1_ld_paddr := wb_slot1_ld_paddr
-  io.output.wb_slot1_data_uc := wb_slot1_data_uc
 }

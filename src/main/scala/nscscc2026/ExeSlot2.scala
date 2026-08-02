@@ -17,8 +17,6 @@ case class ExeSlot2() extends Component {
     }
 
     val output = new Bundle {
-      val exe_div_enable = out Bool()
-      val exe_mul_div_sign = out Bool()
       val div_accept = out Bool()
       val div_busy = out Bool()
       val div_complete = out Bool()
@@ -37,8 +35,6 @@ case class ExeSlot2() extends Component {
   u_div.io.input.x          := io.input.exe_rj_value
   u_div.io.input.y          := io.input.exe_rkd_value
 
-  io.output.exe_div_enable := exe_div_enable
-  io.output.exe_mul_div_sign := io.input.exe_mul_div_sign
   io.output.div_accept := div_accept
   io.output.div_busy := u_div.io.output.busy
   io.output.div_complete := u_div.io.output.complete

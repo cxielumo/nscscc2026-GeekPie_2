@@ -1,7 +1,6 @@
 package nscscc2026
 
 import spinal.core._
-import spinal.lib._
 
 
 case class DCache() extends Component {
@@ -22,11 +21,9 @@ case class DCache() extends Component {
       val uncache_en = in Bool ()
       val dcacop_op_en = in Bool ()
       val cacop_op_mode = in Bits (2 bits)
-      val preld_hint = in Bits (5 bits)
       val preld_en = in Bool ()
       val tlb_excp_cancel_req = in Bool ()
       val sc_cancel_req = in Bool ()
-      val icache_unbusy = in Bool ()
       val rd_rdy = in Bool ()
       val ret_valid = in Bool ()
       val ret_last = in Bool ()
@@ -48,7 +45,6 @@ case class DCache() extends Component {
       val wr_addr = out Bits (32 bits)
       val wr_wstrb = out Bits (4 bits)
       val wr_data = out Bits (128 bits)
-      val cache_miss = out Bool ()
     }
   }
 
@@ -154,11 +150,9 @@ case class DCache() extends Component {
 
   val main_state_is_idle    = Bool()
   val main_state_is_lookup  = Bool()
-  val main_state_is_miss    = Bool()
   val main_state_is_replace = Bool()
   val main_state_is_refill  = Bool()
 
-  val write_state_is_idle = Bool()
   val write_state_is_full = Bool()
 
   val uncache_wr        = Bool()
@@ -216,16 +210,11 @@ case class DCache() extends Component {
   val live_cancel_req = io.input.tlb_excp_cancel_req || io.input.sc_cancel_req
   val cancel_req = Mux(request_buffer_translation_stored && (main_state =/= main_idle),
     request_buffer_tlb_cancel || request_buffer_sc_cancel, live_cancel_req)
-  val prefetch_last_beat = miss_buffer_ret_num === B(3, 2 bits)
   // Any demand access that cannot be served by the stream buffer invalidates it.
   // Only tear down an ARMED idle buffer: while the preld itself is still being
   // processed (blocking), a trailing request must wait, not kill the fill.
   val prefetch_cancel_req = prefetch_outstanding && main_state_is_idle &&
       ((io.input.valid && !io.input.preld_en && !prefetch_merge_req) || io.input.dcacop_op_en)
-  val prefetch_word_done = prefetch_outstanding && request_buffer_preld && !request_buffer_uncache_en &&
-      io.input.ret_valid && io.input.ret_last
-  val prefetch_line_done = prefetch_word_done && prefetch_last_beat && !prefetch_cancel_req
-
   // state machine
   // main loop
   switch(main_state) {
@@ -587,8 +576,6 @@ case class DCache() extends Component {
   way_wr_en := miss_buffer_replace_way & Mux(io.input.ret_valid && !request_buffer_preld,
     B((BigInt(1) << CacheConfig.Ways) - 1, CacheConfig.Ways bits), B(0, CacheConfig.Ways bits))
 
-  io.output.cache_miss := main_state_is_refill && io.input.ret_last && !(request_buffer_uncache_en || request_buffer_dcacop || request_buffer_preld)
-
   // add one
   ret_num_add_one := (miss_buffer_ret_num(1) ^ miss_buffer_ret_num(0)) ## (miss_buffer_ret_num(0) ^ True)
 
@@ -705,10 +692,8 @@ case class DCache() extends Component {
 
   main_state_is_idle    := main_state === main_idle
   main_state_is_lookup  := main_state === main_lookup
-  main_state_is_miss    := main_state === main_miss
   main_state_is_replace := main_state === main_replace
   main_state_is_refill  := main_state === main_refill
 
-  write_state_is_idle := write_buffer_state === write_buffer_idle
   write_state_is_full := write_buffer_state === write_buffer_write
 }

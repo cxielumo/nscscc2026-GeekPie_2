@@ -22,11 +22,6 @@ case class MemStage() extends Component {
       val mem_error_va = in Bits(32 bits)
       val mem_idle = in Bool()
       val mem_cacop = in Bool()
-      val mem_preld_inst = in Bool()
-      val mem_br_pre_error = in Bool()
-      val mem_br_pre = in Bool()
-      val mem_icache_miss = in Bool()
-      val mem_br_inst = in Bool()
       val mem_icacop_op_en = in Bool()
       val mem_mem_sign_exted = in Bool()
       val mem_invtlb_vpn = in Bits(19 bits)
@@ -80,7 +75,6 @@ case class MemStage() extends Component {
       val icacop_flush = in Bool()
       val idle_flush = in Bool()
       val data_data_ok = in Bool()
-      val dcache_miss = in Bool()
       val data_rdata = in Bits(32 bits)
       val csr_pg = in Bool()
       val csr_da = in Bool()
@@ -90,9 +84,7 @@ case class MemStage() extends Component {
       val csr_datm = in Bits(2 bits)
       val disable_cache = in Bool()
       val lladdr = in Bits(28 bits)
-      val data_index_diff = in Bits(CacheConfig.IndexWidth bits)
       val data_tag_diff = in Bits(CacheConfig.TagWidth bits)
-      val data_offset_diff = in Bits(4 bits)
       val data_tlb_found = in Bool()
       val data_tlb_index = in Bits(5 bits)
       val data_tlb_v = in Bool()
@@ -118,12 +110,7 @@ case class MemStage() extends Component {
       val wb_data_uc = out Bool()
       val wb_paddr = out Bits(32 bits)
       val wb_idle = out Bool()
-      val wb_br_pre_error = out Bool()
-      val wb_br_pre = out Bool()
-      val wb_dcache_miss = out Bool()
       val wb_access_mem = out Bool()
-      val wb_icache_miss = out Bool()
-      val wb_br_inst = out Bool()
       val wb_icacop_op_en = out Bool()
       val wb_invtlb_vpn = out Bits(19 bits)
       val wb_invtlb_asid = out Bits(10 bits)
@@ -163,7 +150,6 @@ case class MemStage() extends Component {
       val wb_slot1_st_data = out Bits(32 bits)
       val wb_slot1_ld_vaddr = out Bits(32 bits)
       val wb_slot1_ld_paddr = out Bits(32 bits)
-      val wb_slot1_data_uc = out Bool()
       val mem_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem_slot1_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem2_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
@@ -175,10 +161,6 @@ case class MemStage() extends Component {
       val data_uncache_en = out Bool()
       val tlb_excp_cancel_req = out Bool()
       val sc_cancel_req = out Bool()
-      val data_addr_trans_en = out Bool()
-      val dmw0_en = out Bool()
-      val dmw1_en = out Bool()
-      val cacop_op_mode_di = out Bool()
     }
   }
 
@@ -202,11 +184,6 @@ case class MemStage() extends Component {
   val mem_error_va = exe_to_mem_reg.io.output.mem_error_va
   val mem_idle = exe_to_mem_reg.io.output.mem_idle
   val mem_cacop = exe_to_mem_reg.io.output.mem_cacop
-  val mem_preld_inst = exe_to_mem_reg.io.output.mem_preld_inst
-  val mem_br_pre_error = exe_to_mem_reg.io.output.mem_br_pre_error
-  val mem_br_pre = exe_to_mem_reg.io.output.mem_br_pre
-  val mem_icache_miss = exe_to_mem_reg.io.output.mem_icache_miss
-  val mem_br_inst = exe_to_mem_reg.io.output.mem_br_inst
   val mem_icacop_op_en = exe_to_mem_reg.io.output.mem_icacop_op_en
   val mem_mem_sign_exted = exe_to_mem_reg.io.output.mem_mem_sign_exted
   val mem_invtlb_vpn = exe_to_mem_reg.io.output.mem_invtlb_vpn
@@ -255,7 +232,6 @@ case class MemStage() extends Component {
   val mem_slot1_excp_num = exe_to_mem_reg.io.output.mem_slot1_excp_num
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
-  val data_miss_buff   = Reg(Bool()) init False
 
   // ---------------------------------------------------------- combinational
   val lane0_access_mem = mem_store_op || mem_load_op
@@ -404,12 +380,7 @@ case class MemStage() extends Component {
   mem_to_mem2_reg.io.input.wb_data_uc       := data_uncache_en && lane0_access_mem
   mem_to_mem2_reg.io.input.wb_paddr         := paddr
   mem_to_mem2_reg.io.input.wb_idle          := mem_idle
-  mem_to_mem2_reg.io.input.wb_br_pre_error  := mem_br_pre_error
-  mem_to_mem2_reg.io.input.wb_br_pre        := mem_br_pre
-  mem_to_mem2_reg.io.input.wb_dcache_miss   := Mux(data_buff_enable, data_miss_buff, io.input.dcache_miss)
   mem_to_mem2_reg.io.input.wb_access_mem    := lane0_access_mem
-  mem_to_mem2_reg.io.input.wb_icache_miss   := mem_icache_miss
-  mem_to_mem2_reg.io.input.wb_br_inst       := mem_br_inst
   mem_to_mem2_reg.io.input.wb_icacop_op_en  := mem_icacop_op_en
   mem_to_mem2_reg.io.input.wb_invtlb_vpn    := mem_invtlb_vpn
   mem_to_mem2_reg.io.input.wb_invtlb_asid   := mem_invtlb_asid
@@ -449,12 +420,7 @@ case class MemStage() extends Component {
   io.output.wb_data_uc         := mem_to_mem2_reg.io.output.wb_data_uc
   io.output.wb_paddr           := mem_to_mem2_reg.io.output.wb_paddr
   io.output.wb_idle            := mem_to_mem2_reg.io.output.wb_idle
-  io.output.wb_br_pre_error    := mem_to_mem2_reg.io.output.wb_br_pre_error
-  io.output.wb_br_pre          := mem_to_mem2_reg.io.output.wb_br_pre
-  io.output.wb_dcache_miss     := mem_to_mem2_reg.io.output.wb_dcache_miss
   io.output.wb_access_mem      := mem_to_mem2_reg.io.output.wb_access_mem
-  io.output.wb_icache_miss     := mem_to_mem2_reg.io.output.wb_icache_miss
-  io.output.wb_br_inst         := mem_to_mem2_reg.io.output.wb_br_inst
   io.output.wb_icacop_op_en    := mem_to_mem2_reg.io.output.wb_icacop_op_en
   io.output.wb_invtlb_vpn      := mem_to_mem2_reg.io.output.wb_invtlb_vpn
   io.output.wb_invtlb_asid     := mem_to_mem2_reg.io.output.wb_invtlb_asid
@@ -522,7 +488,6 @@ case class MemStage() extends Component {
   mem_to_mem2_reg.io.input.wb_slot1_st_data    := mem_slot1_st_data
   mem_to_mem2_reg.io.input.wb_slot1_ld_vaddr   := mem_slot1_ld_vaddr
   mem_to_mem2_reg.io.input.wb_slot1_ld_paddr   := mem_ld_paddr
-  mem_to_mem2_reg.io.input.wb_slot1_data_uc    := data_uncache_en && lane1_access_mem
 
   io.output.wb_slot1_valid      := mem_to_mem2_reg.io.output.wb_slot1_valid
   io.output.wb_slot1_gr_we      := mem_to_mem2_reg.io.output.wb_slot1_gr_we
@@ -539,7 +504,6 @@ case class MemStage() extends Component {
   io.output.wb_slot1_st_data    := mem_to_mem2_reg.io.output.wb_slot1_st_data
   io.output.wb_slot1_ld_vaddr   := mem_to_mem2_reg.io.output.wb_slot1_ld_vaddr
   io.output.wb_slot1_ld_paddr   := mem_to_mem2_reg.io.output.wb_slot1_ld_paddr
-  io.output.wb_slot1_data_uc    := mem_to_mem2_reg.io.output.wb_slot1_data_uc
 
   val mem2_dest_zero = mem_to_mem2_reg.io.output.wb_dest === B"5'b00000"
   val mem2_forward_enable = mem_to_mem2_reg.io.output.wb_gr_we && !mem2_dest_zero &&
@@ -570,11 +534,6 @@ case class MemStage() extends Component {
   exe_to_mem_reg.io.input.mem_error_va := io.input.mem_error_va
   exe_to_mem_reg.io.input.mem_idle := io.input.mem_idle
   exe_to_mem_reg.io.input.mem_cacop := io.input.mem_cacop
-  exe_to_mem_reg.io.input.mem_preld_inst := io.input.mem_preld_inst
-  exe_to_mem_reg.io.input.mem_br_pre_error := io.input.mem_br_pre_error
-  exe_to_mem_reg.io.input.mem_br_pre := io.input.mem_br_pre
-  exe_to_mem_reg.io.input.mem_icache_miss := io.input.mem_icache_miss
-  exe_to_mem_reg.io.input.mem_br_inst := io.input.mem_br_inst
   exe_to_mem_reg.io.input.mem_icacop_op_en := io.input.mem_icacop_op_en
   exe_to_mem_reg.io.input.mem_mem_sign_exted := io.input.mem_mem_sign_exted
   exe_to_mem_reg.io.input.mem_invtlb_vpn := io.input.mem_invtlb_vpn
@@ -627,18 +586,15 @@ case class MemStage() extends Component {
   when(flush_sign) {
     data_rd_buff     := B(0, 32 bits)
     data_buff_enable := False
-    data_miss_buff   := False
   } otherwise {
     when(data_buff_enable && data_response_consumed) {
       data_buff_enable := False
-      data_miss_buff   := False
     }
     // The normal hit/refill response falls through to MEM2 in this cycle.  Only
     // retain it when MEM2 is backpressured and cannot capture the result.
     when(live_data_response && !data_buff_enable && !mem2_allowin) {
       data_rd_buff     := io.input.data_rdata
       data_buff_enable := True
-      data_miss_buff   := io.input.dcache_miss
     }
   }
 
@@ -663,8 +619,4 @@ case class MemStage() extends Component {
   io.output.data_uncache_en     := data_uncache_en
   io.output.tlb_excp_cancel_req := tlb_excp_cancel_req
   io.output.sc_cancel_req       := sc_cancel_req
-  io.output.data_addr_trans_en  := data_addr_trans_en
-  io.output.dmw0_en             := dmw0_en
-  io.output.dmw1_en             := dmw1_en
-  io.output.cacop_op_mode_di    := cacop_op_mode_di
 }

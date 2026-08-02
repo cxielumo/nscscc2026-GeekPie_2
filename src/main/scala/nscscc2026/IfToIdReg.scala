@@ -8,7 +8,6 @@ case class IfToIdPayload() extends Bundle {
   val id_btb_index   = Bits(CpuDefs.BTB_INDEX_WD bits)
   val id_btb_taken   = Bool()
   val id_btb_en      = Bool()
-  val id_icache_miss = Bool()
   val id_excp        = Bool()
   val id_excp_num    = Bits(4 bits)
   val id_inst        = Bits(32 bits)
@@ -18,18 +17,27 @@ case class IfToIdPayload() extends Bundle {
   val id1_btb_index   = Bits(CpuDefs.BTB_INDEX_WD bits)
   val id1_btb_taken   = Bool()
   val id1_btb_en      = Bool()
-  val id1_icache_miss = Bool()
   val id1_excp        = Bool()
-  val id1_excp_num    = Bits(4 bits)
   val id1_inst        = Bits(32 bits)
   val id1_pc          = Bits(32 bits)
+}
+
+case class IfToIdInstruction() extends Bundle {
+  val btb_target  = Bits(32 bits)
+  val btb_index   = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val btb_taken   = Bool()
+  val btb_en      = Bool()
+  val excp        = Bool()
+  val excp_num    = Bits(4 bits)
+  val inst        = Bits(32 bits)
+  val pc          = Bits(32 bits)
 }
 
 case class IfToIdReg() extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val flush          = in Bool()
-      val id_advance     = in Bool()
+      val id_pop_count   = in UInt(2 bits)
       val if_to_id_valid = in Bool()
 
       val id_slot1_valid = in Bool()
@@ -37,7 +45,6 @@ case class IfToIdReg() extends Component {
       val id_btb_index   = in Bits(CpuDefs.BTB_INDEX_WD bits)
       val id_btb_taken   = in Bool()
       val id_btb_en      = in Bool()
-      val id_icache_miss = in Bool()
       val id_excp        = in Bool()
       val id_excp_num    = in Bits(4 bits)
       val id_inst        = in Bits(32 bits)
@@ -47,9 +54,7 @@ case class IfToIdReg() extends Component {
       val id1_btb_index   = in Bits(CpuDefs.BTB_INDEX_WD bits)
       val id1_btb_taken   = in Bool()
       val id1_btb_en      = in Bool()
-      val id1_icache_miss = in Bool()
       val id1_excp        = in Bool()
-      val id1_excp_num    = in Bits(4 bits)
       val id1_inst        = in Bits(32 bits)
       val id1_pc          = in Bits(32 bits)
     }
@@ -62,7 +67,6 @@ case class IfToIdReg() extends Component {
       val id_btb_index   = out Bits(CpuDefs.BTB_INDEX_WD bits)
       val id_btb_taken   = out Bool()
       val id_btb_en      = out Bool()
-      val id_icache_miss = out Bool()
       val id_excp        = out Bool()
       val id_excp_num    = out Bits(4 bits)
       val id_inst        = out Bits(32 bits)
@@ -72,105 +76,98 @@ case class IfToIdReg() extends Component {
       val id1_btb_index   = out Bits(CpuDefs.BTB_INDEX_WD bits)
       val id1_btb_taken   = out Bool()
       val id1_btb_en      = out Bool()
-      val id1_icache_miss = out Bool()
       val id1_excp        = out Bool()
-      val id1_excp_num    = out Bits(4 bits)
       val id1_inst        = out Bits(32 bits)
       val id1_pc          = out Bits(32 bits)
     }
   }
 
-  val payload = Vec(
-    Reg(IfToIdPayload()).initZero(),
-    Reg(IfToIdPayload())
-  )
-  val readPtr   = Reg(Bool()) init False
-  val writePtr  = Reg(Bool()) init False
-  val occupancy = Reg(UInt(2 bits)) init 0
+  private val QueueDepth = 8
+  private val PtrWidth = log2Up(QueueDepth)
+  private val CountWidth = log2Up(QueueDepth + 1)
 
-  val incoming = IfToIdPayload()
-  incoming.id_slot1_valid := io.input.id_slot1_valid
-  incoming.id_btb_target  := io.input.id_btb_target
-  incoming.id_btb_index   := io.input.id_btb_index
-  incoming.id_btb_taken   := io.input.id_btb_taken
-  incoming.id_btb_en      := io.input.id_btb_en
-  incoming.id_icache_miss := io.input.id_icache_miss
-  incoming.id_excp        := io.input.id_excp
-  incoming.id_excp_num    := io.input.id_excp_num
-  incoming.id_inst        := io.input.id_inst
-  incoming.id_pc          := io.input.id_pc
+  val instructions = Vec.fill(QueueDepth)(Reg(IfToIdInstruction()).initZero())
+  val readPtr   = Reg(UInt(PtrWidth bits)) init 0
+  val writePtr  = Reg(UInt(PtrWidth bits)) init 0
+  val occupancy = Reg(UInt(CountWidth bits)) init 0
 
-  incoming.id1_btb_target  := io.input.id1_btb_target
-  incoming.id1_btb_index   := io.input.id1_btb_index
-  incoming.id1_btb_taken   := io.input.id1_btb_taken
-  incoming.id1_btb_en      := io.input.id1_btb_en
-  incoming.id1_icache_miss := io.input.id1_icache_miss
-  incoming.id1_excp        := io.input.id1_excp
-  incoming.id1_excp_num    := io.input.id1_excp_num
-  incoming.id1_inst        := io.input.id1_inst
-  incoming.id1_pc          := io.input.id1_pc
+  val incoming0 = IfToIdInstruction()
+  incoming0.btb_target  := io.input.id_btb_target
+  incoming0.btb_index   := io.input.id_btb_index
+  incoming0.btb_taken   := io.input.id_btb_taken
+  incoming0.btb_en      := io.input.id_btb_en
+  incoming0.excp        := io.input.id_excp
+  incoming0.excp_num    := io.input.id_excp_num
+  incoming0.inst        := io.input.id_inst
+  incoming0.pc          := io.input.id_pc
 
-  val head = IfToIdPayload()
-  head := payload(0)
-  when(readPtr) {
-    head := payload(1)
-  }
+  val incoming1 = IfToIdInstruction()
+  incoming1.btb_target  := io.input.id1_btb_target
+  incoming1.btb_index   := io.input.id1_btb_index
+  incoming1.btb_taken   := io.input.id1_btb_taken
+  incoming1.btb_en      := io.input.id1_btb_en
+  incoming1.excp        := io.input.id1_excp
+  incoming1.excp_num    := 0
+  incoming1.inst        := io.input.id1_inst
+  incoming1.pc          := io.input.id1_pc
+
+  val head0 = IfToIdInstruction()
+  val head1 = IfToIdInstruction()
+  head0 := instructions(readPtr)
+  head1 := instructions((readPtr + 1).resized)
 
   val headValid = occupancy =/= 0
-  // Deliberately do not anticipate a same-cycle pop while full.  This keeps
-  // downstream ready signals out of the IF request timing path.
-  val pushReady = occupancy =/= 2
+  val secondValid = occupancy >= U(2, CountWidth bits)
+  // Reserve space for a complete two-instruction response. This deliberately
+  // avoids a downstream-pop-to-IF-ready combinational path.
+  val pushReady = occupancy <= U(QueueDepth - 2, CountWidth bits)
   val push = io.input.if_to_id_valid && pushReady
-  val pop  = headValid && io.input.id_advance
+  val pushCount = UInt(CountWidth bits)
+  pushCount := 0
+  when(push) {
+    pushCount := Mux(io.input.id_slot1_valid, U(2, CountWidth bits), U(1, CountWidth bits))
+  }
+
+  val requestedPopCount = io.input.id_pop_count.resize(CountWidth)
+  val popCount = Mux(requestedPopCount > occupancy, occupancy, requestedPopCount)
 
   when(io.input.flush) {
-    readPtr   := False
-    writePtr  := False
+    readPtr   := 0
+    writePtr  := 0
     occupancy := 0
   } otherwise {
     when(push) {
-      when(writePtr) {
-        payload(1) := incoming
-      } otherwise {
-        payload(0) := incoming
+      instructions(writePtr) := incoming0
+      when(io.input.id_slot1_valid) {
+        instructions((writePtr + 1).resized) := incoming1
       }
-      writePtr := !writePtr
+      writePtr := (writePtr + pushCount.resize(PtrWidth)).resized
     }
 
-    when(pop) {
-      readPtr := !readPtr
+    when(popCount =/= 0) {
+      readPtr := (readPtr + popCount.resize(PtrWidth)).resized
     }
 
-    switch(pop ## push) {
-      is(B"2'b01") {
-        occupancy := occupancy + 1
-      }
-      is(B"2'b10") {
-        occupancy := occupancy - 1
-      }
-    }
+    occupancy := (occupancy + pushCount - popCount).resized
   }
 
   io.output.id_allowin     := pushReady
   io.output.id_valid       := headValid
-  io.output.id_slot1_valid := head.id_slot1_valid
-  io.output.id_btb_target  := head.id_btb_target
-  io.output.id_btb_index   := head.id_btb_index
-  io.output.id_btb_taken   := head.id_btb_taken
-  io.output.id_btb_en      := head.id_btb_en
-  io.output.id_icache_miss := head.id_icache_miss
-  io.output.id_excp        := head.id_excp
-  io.output.id_excp_num    := head.id_excp_num
-  io.output.id_inst        := head.id_inst
-  io.output.id_pc          := head.id_pc
+  io.output.id_slot1_valid := secondValid
+  io.output.id_btb_target  := head0.btb_target
+  io.output.id_btb_index   := head0.btb_index
+  io.output.id_btb_taken   := head0.btb_taken
+  io.output.id_btb_en      := head0.btb_en
+  io.output.id_excp        := head0.excp
+  io.output.id_excp_num    := head0.excp_num
+  io.output.id_inst        := head0.inst
+  io.output.id_pc          := head0.pc
 
-  io.output.id1_btb_target  := head.id1_btb_target
-  io.output.id1_btb_index   := head.id1_btb_index
-  io.output.id1_btb_taken   := head.id1_btb_taken
-  io.output.id1_btb_en      := head.id1_btb_en
-  io.output.id1_icache_miss := head.id1_icache_miss
-  io.output.id1_excp        := head.id1_excp
-  io.output.id1_excp_num    := head.id1_excp_num
-  io.output.id1_inst        := head.id1_inst
-  io.output.id1_pc          := head.id1_pc
+  io.output.id1_btb_target  := head1.btb_target
+  io.output.id1_btb_index   := head1.btb_index
+  io.output.id1_btb_taken   := head1.btb_taken
+  io.output.id1_btb_en      := head1.btb_en
+  io.output.id1_excp        := head1.excp
+  io.output.id1_inst        := head1.inst
+  io.output.id1_pc          := head1.pc
 }

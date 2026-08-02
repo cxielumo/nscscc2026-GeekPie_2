@@ -11,22 +11,14 @@ case class AxiBridge() extends Component {
       val arready = in Bool()
       val rid = in Bits (4 bits)
       val rdata = in Bits (32 bits)
-      val rresp = in Bits (2 bits)
       val rlast = in Bool()
       val rvalid = in Bool()
       val awready = in Bool()
       val wready = in Bool()
-      val bid = in Bits (4 bits)
-      val bresp = in Bits (2 bits)
       val bvalid = in Bool()
       val inst_rd_req = in Bool()
       val inst_rd_type = in Bits (3 bits)
       val inst_rd_addr = in Bits (32 bits)
-      val inst_wr_req = in Bool()
-      val inst_wr_type = in Bits (3 bits)
-      val inst_wr_addr = in Bits (32 bits)
-      val inst_wr_wstrb = in Bits (4 bits)
-      val inst_wr_data = in Bits (128 bits)
       val data_rd_req = in Bool()
       val data_rd_type = in Bits (3 bits)
       val data_rd_addr = in Bits (32 bits)
@@ -68,7 +60,6 @@ case class AxiBridge() extends Component {
       val inst_ret_valid = out Bool()
       val inst_ret_last = out Bool()
       val inst_ret_data = out Bits (32 bits)
-      val inst_wr_rdy = out Bool()
       val data_rd_rdy = out Bool()
       val data_ret_valid = out Bool()
       val data_ret_last = out Bool()
@@ -126,23 +117,15 @@ case class AxiBridge() extends Component {
   io.output.awprot  := B(0, 3 bits)
   io.output.wid     := B(1, 4 bits)
 
-  io.output.inst_wr_rdy := True
-
   // state encodings (literal, as in the Verilog)
   val read_requst_empty     = B(0, 1 bits)
   val read_requst_ready     = B(1, 1 bits)
-  val read_respond_empty    = B(0, 1 bits)
-  val read_respond_transfer = B(1, 1 bits)
   val write_request_empty   = B"3'b000"
-  val write_addr_ready      = B"3'b001"
-  val write_data_ready      = B"3'b010"
-  val write_all_ready       = B"3'b011"
   val write_data_transform  = B"3'b100"
   val write_data_wait       = B"3'b101"
   val write_wait_b          = B"3'b110"
 
   val read_requst_state  = Reg(Bits(1 bits)) init (read_requst_empty)
-  val read_respond_state = Reg(Bits(1 bits)) init (read_respond_empty)
   val write_requst_state = Reg(Bits(3 bits)) init (write_request_empty)
 
   val write_buffer_data = Reg(Bits(128 bits)) init (B(0, 128 bits))
@@ -235,20 +218,6 @@ case class AxiBridge() extends Component {
       }.elsewhen(io.input.arready && !arid(0)) {
         read_requst_state := read_requst_empty
         arvalid := False
-      }
-    }
-  }
-
-  // read respond state machine
-  switch(read_respond_state) {
-    is(read_respond_empty) {
-      when(io.input.rvalid && rready) {
-        read_respond_state := read_respond_transfer
-      }
-    }
-    is(read_respond_transfer) {
-      when(io.input.rlast && io.input.rvalid) {
-        read_respond_state := read_respond_empty
       }
     }
   }

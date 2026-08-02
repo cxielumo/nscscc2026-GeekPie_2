@@ -53,27 +53,3 @@ case class TagvSram() extends Component {
   io.output.douta := mem.readSync(io.input.addra.asUInt, enable = io.input.ena && !io.input.wea)
 }
 
-/** 8-bit LFSR from dcache.v/icache.v, random_val = top two bits. */
-case class Lfsr() extends Component {
-  setDefinitionName("lfsr")
-  noIoPrefix()
-  val io = new Bundle {
-    val input = new Bundle {
-    }
-
-    val output = new Bundle {
-      val random_val = out Bits (2 bits)
-    }
-  }
-  val r = Reg(Bits(8 bits)) init 1
-  r(0) := r(7)
-  r(1) := r(0)
-  r(2) := r(1)
-  r(3) := r(2)
-  r(4) := r(3) ^ r(7)
-  r(5) := r(4) ^ r(7)
-  r(6) := r(5) ^ r(7)
-  r(7) := r(6)
-  io.output.random_val := r(7 downto 6)
-}
-

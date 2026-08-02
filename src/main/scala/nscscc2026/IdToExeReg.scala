@@ -20,10 +20,6 @@ case class IdToExeReg() extends Component {
       val exe_timer_64 = in Bits(64 bits)
       val exe_inst = in Bits(32 bits)
       val exe_idle = in Bool()
-      val exe_br_pre_error = in Bool()
-      val exe_br_pre = in Bool()
-      val exe_icache_miss = in Bool()
-      val exe_br_inst = in Bool()
       val exe_preld = in Bool()
       val exe_cacop = in Bool()
       val exe_mem_sign_exted = in Bool()
@@ -103,10 +99,6 @@ case class IdToExeReg() extends Component {
       val exe_timer_64 = out Bits(64 bits)
       val exe_inst = out Bits(32 bits)
       val exe_idle = out Bool()
-      val exe_br_pre_error = out Bool()
-      val exe_br_pre = out Bool()
-      val exe_icache_miss = out Bool()
-      val exe_br_inst = out Bool()
       val exe_preld = out Bool()
       val exe_cacop = out Bool()
       val exe_mem_sign_exted = out Bool()
@@ -186,10 +178,6 @@ case class IdToExeReg() extends Component {
   val exe_timer_64 = Reg(Bits(64 bits)) init 0
   val exe_inst = Reg(Bits(32 bits)) init 0
   val exe_idle = Reg(Bool()) init False
-  val exe_br_pre_error = Reg(Bool()) init False
-  val exe_br_pre = Reg(Bool()) init False
-  val exe_icache_miss = Reg(Bool()) init False
-  val exe_br_inst = Reg(Bool()) init False
   val exe_preld = Reg(Bool()) init False
   val exe_cacop = Reg(Bool()) init False
   val exe_mem_sign_exted = Reg(Bool()) init False
@@ -259,9 +247,12 @@ case class IdToExeReg() extends Component {
     exe_slot1_valid := False
   } elsewhen (io.input.exe_allowin) {
     exe_valid := io.input.id_to_exe_valid
+    exe_slot1_valid := io.input.id_to_exe_valid && io.input.exe_slot1_valid
   }
 
-  when(io.input.id_to_exe_valid && io.input.exe_allowin) {
+  // Payload is don't-care when exe_valid is low. Loading it on every accepted
+  // cycle keeps branch-flush/id-valid feedback off the wide payload D paths.
+  when(io.input.exe_allowin) {
     exe_btb_target := io.input.exe_btb_target
     exe_btb_index := io.input.exe_btb_index
     exe_btb_taken := io.input.exe_btb_taken
@@ -274,10 +265,6 @@ case class IdToExeReg() extends Component {
     exe_timer_64 := io.input.exe_timer_64
     exe_inst := io.input.exe_inst
     exe_idle := io.input.exe_idle
-    exe_br_pre_error := io.input.exe_br_pre_error
-    exe_br_pre := io.input.exe_br_pre
-    exe_icache_miss := io.input.exe_icache_miss
-    exe_br_inst := io.input.exe_br_inst
     exe_preld := io.input.exe_preld
     exe_cacop := io.input.exe_cacop
     exe_mem_sign_exted := io.input.exe_mem_sign_exted
@@ -313,7 +300,6 @@ case class IdToExeReg() extends Component {
     exe_rkd_value := io.input.exe_rkd_value
     exe_pc := io.input.exe_pc
     exe_issue_slot := io.input.exe_issue_slot
-    exe_slot1_valid := io.input.exe_slot1_valid
     exe_slot1_issue_slot := io.input.exe_slot1_issue_slot
     exe_slot1_alu_op := io.input.exe_slot1_alu_op
     exe_slot1_src1 := io.input.exe_slot1_src1
@@ -356,10 +342,6 @@ case class IdToExeReg() extends Component {
   io.output.exe_timer_64 := exe_timer_64
   io.output.exe_inst := exe_inst
   io.output.exe_idle := exe_idle
-  io.output.exe_br_pre_error := exe_br_pre_error
-  io.output.exe_br_pre := exe_br_pre
-  io.output.exe_icache_miss := exe_icache_miss
-  io.output.exe_br_inst := exe_br_inst
   io.output.exe_preld := exe_preld
   io.output.exe_cacop := exe_cacop
   io.output.exe_mem_sign_exted := exe_mem_sign_exted

@@ -22,12 +22,7 @@ case class WbStage() extends Component {
       val wb_data_uc = in Bool()
       val wb_paddr = in Bits(32 bits)
       val wb_idle = in Bool()
-      val wb_br_pre_error = in Bool()
-      val wb_br_pre = in Bool()
-      val wb_dcache_miss = in Bool()
       val wb_access_mem = in Bool()
-      val wb_icache_miss = in Bool()
-      val wb_br_inst = in Bool()
       val wb_icacop_op_en = in Bool()
       val wb_invtlb_vpn = in Bits(19 bits)
       val wb_invtlb_asid = in Bits(10 bits)
@@ -67,7 +62,6 @@ case class WbStage() extends Component {
       val wb_slot1_st_data = in Bits(32 bits)
       val wb_slot1_ld_vaddr = in Bits(32 bits)
       val wb_slot1_ld_paddr = in Bits(32 bits)
-      val wb_slot1_data_uc = in Bool()
       val debug_break_point = in Bool ()
     }
 
@@ -108,12 +102,6 @@ case class WbStage() extends Component {
       val invtlb_vpn = out Bits (19 bits)
       val invtlb_op = out Bits (5 bits)
       val real_valid = out Bool ()
-      val real_br_inst = out Bool ()
-      val real_icache_miss = out Bool ()
-      val real_dcache_miss = out Bool ()
-      val real_mem_inst = out Bool ()
-      val real_br_pre = out Bool ()
-      val real_br_pre_error = out Bool ()
       val real_valid2 = out Bool ()
       val debug_ws_valid = out Bool ()
       val debug_wb_pc = out Bits (32 bits)
@@ -163,12 +151,7 @@ case class WbStage() extends Component {
   val wb_data_uc = mem_to_wb_reg.io.output.wb_data_uc
   val wb_paddr = mem_to_wb_reg.io.output.wb_paddr
   val wb_idle = mem_to_wb_reg.io.output.wb_idle
-  val wb_br_pre_error = mem_to_wb_reg.io.output.wb_br_pre_error
-  val wb_br_pre = mem_to_wb_reg.io.output.wb_br_pre
-  val wb_dcache_miss = mem_to_wb_reg.io.output.wb_dcache_miss
   val wb_access_mem = mem_to_wb_reg.io.output.wb_access_mem
-  val wb_icache_miss = mem_to_wb_reg.io.output.wb_icache_miss
-  val wb_br_inst = mem_to_wb_reg.io.output.wb_br_inst
   val wb_icacop_op_en = mem_to_wb_reg.io.output.wb_icacop_op_en
   val wb_invtlb_vpn = mem_to_wb_reg.io.output.wb_invtlb_vpn
   val wb_invtlb_asid = mem_to_wb_reg.io.output.wb_invtlb_asid
@@ -208,7 +191,6 @@ case class WbStage() extends Component {
   val wb_slot1_st_data = mem_to_wb_reg.io.output.wb_slot1_st_data
   val wb_slot1_ld_vaddr = mem_to_wb_reg.io.output.wb_slot1_ld_vaddr
   val wb_slot1_ld_paddr = mem_to_wb_reg.io.output.wb_slot1_ld_paddr
-  val wb_slot1_data_uc = mem_to_wb_reg.io.output.wb_slot1_data_uc
 
   io.output.invtlb_vpn    := wb_invtlb_vpn
   io.output.invtlb_asid   := wb_invtlb_asid
@@ -249,12 +231,7 @@ case class WbStage() extends Component {
   mem_to_wb_reg.io.input.wb_data_uc := io.input.wb_data_uc
   mem_to_wb_reg.io.input.wb_paddr := io.input.wb_paddr
   mem_to_wb_reg.io.input.wb_idle := io.input.wb_idle
-  mem_to_wb_reg.io.input.wb_br_pre_error := io.input.wb_br_pre_error
-  mem_to_wb_reg.io.input.wb_br_pre := io.input.wb_br_pre
-  mem_to_wb_reg.io.input.wb_dcache_miss := io.input.wb_dcache_miss
   mem_to_wb_reg.io.input.wb_access_mem := io.input.wb_access_mem
-  mem_to_wb_reg.io.input.wb_icache_miss := io.input.wb_icache_miss
-  mem_to_wb_reg.io.input.wb_br_inst := io.input.wb_br_inst
   mem_to_wb_reg.io.input.wb_icacop_op_en := io.input.wb_icacop_op_en
   mem_to_wb_reg.io.input.wb_invtlb_vpn := io.input.wb_invtlb_vpn
   mem_to_wb_reg.io.input.wb_invtlb_asid := io.input.wb_invtlb_asid
@@ -294,14 +271,6 @@ case class WbStage() extends Component {
   mem_to_wb_reg.io.input.wb_slot1_st_data := io.input.wb_slot1_st_data
   mem_to_wb_reg.io.input.wb_slot1_ld_vaddr := io.input.wb_slot1_ld_vaddr
   mem_to_wb_reg.io.input.wb_slot1_ld_paddr := io.input.wb_slot1_ld_paddr
-  mem_to_wb_reg.io.input.wb_slot1_data_uc := io.input.wb_slot1_data_uc
-
-  io.output.real_br_inst      := wb_br_inst && io.output.real_valid
-  io.output.real_icache_miss  := wb_icache_miss && io.output.real_valid
-  io.output.real_dcache_miss  := wb_dcache_miss && (io.output.real_valid || io.output.real_valid2)
-  io.output.real_mem_inst     := (wb_access_mem && io.output.real_valid) || (wb_slot1_access_mem && io.output.real_valid2)
-  io.output.real_br_pre       := wb_br_pre && io.output.real_valid
-  io.output.real_br_pre_error := wb_br_pre_error && io.output.real_valid
 
   io.output.real_valid := wb_valid && !wb_excp
   io.output.real_valid2 := wb_valid && wb_slot1_valid && !wb_excp && !wb_slot1_excp

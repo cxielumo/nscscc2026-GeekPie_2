@@ -1,7 +1,6 @@
 package nscscc2026
 
 import spinal.core._
-import spinal.lib._
 
 class MMU(tlbnum: Int = 32) extends Component {
   setDefinitionName("mmu")
@@ -45,7 +44,6 @@ class MMU(tlbnum: Int = 32) extends Component {
       val inst_tlb_valid = out Bool ()
       val inst_tlb_found = out Bool ()
       val inst_tlb_v = out Bool ()
-      val inst_tlb_d = out Bool ()
       val inst_tlb_mat = out Bits (2 bits)
       val inst_tlb_plv = out Bits (2 bits)
       val data_index = out Bits (CacheConfig.IndexWidth bits)
@@ -135,7 +133,6 @@ class MMU(tlbnum: Int = 32) extends Component {
   io.output.inst_tlb_valid := itlbEntry.io.output.valid
   io.output.inst_tlb_found := itlbEntry.io.output.found
   io.output.inst_tlb_v     := itlbEntry.io.output.v
-  io.output.inst_tlb_d     := itlbEntry.io.output.d
   io.output.inst_tlb_mat   := itlbEntry.io.output.mat
   io.output.inst_tlb_plv   := itlbEntry.io.output.plv
 

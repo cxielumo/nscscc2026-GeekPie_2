@@ -22,10 +22,6 @@ case class ExeStage() extends Component {
       val exe_timer_64 = in Bits(64 bits)
       val exe_inst = in Bits(32 bits)
       val exe_idle = in Bool()
-      val exe_br_pre_error = in Bool()
-      val exe_br_pre = in Bool()
-      val exe_icache_miss = in Bool()
-      val exe_br_inst = in Bool()
       val exe_preld = in Bool()
       val exe_cacop = in Bool()
       val exe_mem_sign_exted = in Bool()
@@ -117,11 +113,6 @@ case class ExeStage() extends Component {
       val mem_error_va = out Bits(32 bits)
       val mem_idle = out Bool()
       val mem_cacop = out Bool()
-      val mem_preld_inst = out Bool()
-      val mem_br_pre_error = out Bool()
-      val mem_br_pre = out Bool()
-      val mem_icache_miss = out Bool()
-      val mem_br_inst = out Bool()
       val mem_icacop_op_en = out Bool()
       val mem_mem_sign_exted = out Bool()
       val mem_invtlb_vpn = out Bits(19 bits)
@@ -185,18 +176,13 @@ case class ExeStage() extends Component {
       val btb_right_target = out Bits(32 bits)
       val btb_operate_pc = out Bits(32 bits)
       val btb_operate_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
-      val exe_div_enable = out Bool()
-      val exe_mul_div_sign = out Bool()
       val div_result = out Bits(32 bits)
       val mod_result = out Bits(32 bits)
       val mul_result = out Bits(64 bits)
-      val exe_rj_value = out Bits(32 bits)
-      val exe_rkd_value = out Bits(32 bits)
       val tlb_inst_stall = out Bool()
       val icacop_op_en = out Bool()
       val dcacop_op_en = out Bool()
       val cacop_op_mode = out Bits(2 bits)
-      val preld_hint = out Bits(5 bits)
       val preld_en = out Bool()
       val data_valid = out Bool()
       val data_op = out Bool()
@@ -223,10 +209,6 @@ case class ExeStage() extends Component {
   val exe_timer_64 = id_to_exe_reg.io.output.exe_timer_64
   val exe_inst = id_to_exe_reg.io.output.exe_inst
   val exe_idle = id_to_exe_reg.io.output.exe_idle
-  val exe_br_pre_error = id_to_exe_reg.io.output.exe_br_pre_error
-  val exe_br_pre = id_to_exe_reg.io.output.exe_br_pre
-  val exe_icache_miss = id_to_exe_reg.io.output.exe_icache_miss
-  val exe_br_inst = id_to_exe_reg.io.output.exe_br_inst
   val exe_preld = id_to_exe_reg.io.output.exe_preld
   val exe_cacop = id_to_exe_reg.io.output.exe_cacop
   val exe_mem_sign_exted = id_to_exe_reg.io.output.exe_mem_sign_exted
@@ -321,8 +303,6 @@ case class ExeStage() extends Component {
   exe_slot0.io.input.exe_store_op := Mux(slot0_owner_lane1, exe_slot1_store_op, exe_store_op)
   exe_slot0.io.input.exe_tlbsrch := Mux(slot0_owner_lane1, False, exe_tlbsrch)
   exe_slot0.io.input.csr_vppn := io.input.csr_vppn
-  val exe_alu_src1 = exe_slot0.io.output.exe_alu_src1
-  val exe_alu_src2 = exe_slot0.io.output.exe_alu_src2
   val exe_slot0_result = exe_slot0.io.output.exe_result
   val exe_csr_result = exe_slot0.io.output.exe_csr_result
   val lane0_excp_ale = lane0_slot0 && exe_slot0.io.output.excp_ale
@@ -338,10 +318,6 @@ case class ExeStage() extends Component {
       Mux(exe_src2_is_4, B(4, 32 bits), exe_rkd_value)))
   val slot1_mul_op = Mux(slot1_owner_lane1, exe_slot1_mul_op, exe_mul_div_op)
   val slot1_mul_sign = Mux(slot1_owner_lane1, exe_slot1_mul_sign, exe_mul_div_sign)
-  val slot1_gr_we = Mux(slot1_owner_lane1, exe_slot1_gr_we, exe_gr_we)
-  val slot1_dest = Mux(slot1_owner_lane1, exe_slot1_dest, exe_dest)
-  val slot1_mul_enable = (slot1_owner_lane1 || lane0_slot1) && (slot1_mul_op(0) || slot1_mul_op(1))
-  val slot1_div_enable = (lane1_slot2 || lane0_slot2) && (slot1_mul_op(2) || slot1_mul_op(3))
   val exe_advance = Bool()
 
   val exe_slot1 = ExeSlot1()
@@ -401,7 +377,6 @@ case class ExeStage() extends Component {
   exe_slot2.io.input.exe_mul_div_sign := Mux(exe_slot2_use_slot1, exe_slot1_mul_sign, exe_mul_div_sign)
   exe_slot2.io.input.exe_rj_value := Mux(exe_slot2_use_slot1, exe_slot1_src1, exe_rj_value)
   exe_slot2.io.input.exe_rkd_value := Mux(exe_slot2_use_slot1, exe_slot1_src2, exe_rkd_value)
-  val exe_div_enable = exe_slot2.io.output.div_accept
   val div_complete = exe_slot2.io.output.div_complete
   val div_result = Mux(div_done, div_result_hold, exe_slot2.io.output.div_result)
   val mod_result = Mux(div_done, mod_result_hold, exe_slot2.io.output.mod_result)
@@ -411,8 +386,6 @@ case class ExeStage() extends Component {
   val div_forward_gr_we = Mux(exe_slot2_use_slot1, exe_slot1_gr_we, exe_gr_we)
   val div_forward_enable = exe_slot2_req && div_forward_gr_we && (div_forward_dest =/= B(0, 5 bits))
   val div_forward_data = Mux(div_forward_op(2), div_result, mod_result)
-  val slot0_div_accepted = exe_slot2.io.output.div_accept && !exe_slot2_use_slot1
-  val slot1_div_accepted = exe_slot2.io.output.div_accept && exe_slot2_use_slot1
 
   when(exe_flush_sign || slot1_cancel) {
     div_issued := False
@@ -529,11 +502,6 @@ case class ExeStage() extends Component {
   io.output.mem_error_va        := error_va
   io.output.mem_idle            := exe_idle
   io.output.mem_cacop           := exe_cacop
-  io.output.mem_preld_inst      := preld_inst
-  io.output.mem_br_pre_error    := bru_flush
-  io.output.mem_br_pre          := exe_br_pre
-  io.output.mem_icache_miss     := exe_icache_miss
-  io.output.mem_br_inst         := exe_br_inst
   io.output.mem_icacop_op_en    := icacop_op_en
   io.output.mem_mem_sign_exted  := exe_mem_sign_exted
   io.output.mem_invtlb_vpn      := exe_invtlb_vpn
@@ -601,10 +569,6 @@ case class ExeStage() extends Component {
   id_to_exe_reg.io.input.exe_timer_64 := io.input.exe_timer_64
   id_to_exe_reg.io.input.exe_inst := io.input.exe_inst
   id_to_exe_reg.io.input.exe_idle := io.input.exe_idle
-  id_to_exe_reg.io.input.exe_br_pre_error := io.input.exe_br_pre_error
-  id_to_exe_reg.io.input.exe_br_pre := io.input.exe_br_pre
-  id_to_exe_reg.io.input.exe_icache_miss := io.input.exe_icache_miss
-  id_to_exe_reg.io.input.exe_br_inst := io.input.exe_br_inst
   id_to_exe_reg.io.input.exe_preld := io.input.exe_preld
   id_to_exe_reg.io.input.exe_cacop := io.input.exe_cacop
   id_to_exe_reg.io.input.exe_mem_sign_exted := io.input.exe_mem_sign_exted
@@ -673,21 +637,16 @@ case class ExeStage() extends Component {
   io.output.exe_allowin      := exe_allowin
   io.output.exe_to_mem_valid  := exe_to_mem_valid
   io.output.exe_to_id_valid  := exe_valid
-  io.output.exe_div_enable   := exe_div_enable
-  io.output.exe_mul_div_sign := exe_slot2.io.output.exe_mul_div_sign
   io.output.div_result       := div_result
   io.output.mod_result       := mod_result
   io.output.exe_slot2_to_id_forward_bus := div_wait ## div_forward_enable ## div_forward_dest ## div_forward_data
   io.output.exe_slot2_to_rf_bus := B(0, CpuDefs.WB_TO_RF_BUS_WD bits)
   io.output.exe_slot2_busy := exe_slot2.io.output.div_busy || (exe_slot2_req && !div_done)
   io.output.mul_result       := exe_slot1.io.output.mul_result
-  io.output.exe_rj_value     := exe_rj_value
-  io.output.exe_rkd_value    := exe_rkd_value
   io.output.tlb_inst_stall  := (exe_tlbsrch || exe_tlbrd) && exe_valid
   io.output.icacop_op_en    := icacop_op_en
   io.output.dcacop_op_en    := dcacop_op_en
   io.output.cacop_op_mode   := cacop_op_mode
-  io.output.preld_hint      := preld_hint
   io.output.preld_en        := preld_en
   io.output.data_valid      := data_valid
   io.output.data_op         := Mux(slot0_owner_lane1, exe_slot1_store_op, exe_store_op) && !exe_cacop && !exe_preld

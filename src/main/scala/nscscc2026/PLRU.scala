@@ -1,7 +1,6 @@
 package nscscc2026
 
 import spinal.core._
-import spinal.lib._
 
 case class TreePLRU(entryCount: Int = 32) extends Component {
   require(entryCount >= 2 && (entryCount & (entryCount - 1)) == 0)
