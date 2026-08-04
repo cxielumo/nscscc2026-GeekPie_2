@@ -131,12 +131,14 @@ case class Csr(tlbnum: Int = 32) extends Component {
   val DMW0          = B(0x180, 14 bits)
   val DMW1          = B(0x181, 14 bits)
   val DISABLE_CACHE = B(0x101, 14 bits)
-  val CPUCFG_1      = B(0xb1,  14 bits)
-  val CPUCFG_2      = B(0xb2,  14 bits)
-  val CPUCFG_10     = B(0xc0,  14 bits)
-  val CPUCFG_11     = B(0xc1,  14 bits)
-  val CPUCFG_12     = B(0xc2,  14 bits)
-  val CPUCFG_13     = B(0xc3,  14 bits)
+  // CPUCFG uses the architectural index directly. Older RTL added 0xb0 in ID
+  // and compared against biased constants here, placing an adder on a bypass path.
+  val CPUCFG_1      = B(0x1,  14 bits)
+  val CPUCFG_2      = B(0x2,  14 bits)
+  val CPUCFG_10     = B(0xa,  14 bits)
+  val CPUCFG_11     = B(0xb,  14 bits)
+  val CPUCFG_12     = B(0xc,  14 bits)
+  val CPUCFG_13     = B(0xd,  14 bits)
 
   val cacheGeometry =
     (CacheConfig.OffsetWidth << 24) |

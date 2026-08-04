@@ -3,7 +3,7 @@ package nscscc2026
 import spinal.core._
 
 /** Two-wide branch target buffer derived from openLA500 (LoongArch32R).
-  *   - Two 128-set indexed target banks, selected by PC bit 2
+  *   - Two 128-set, two-way target banks, selected by PC bit 2
   *   - 4-level tagged TAGE direction predictor, using 4/16/64/256-bit histories
   *   - 16-entry jirl CAM (ras_pc)
   *   - 8-entry return address stack (ras)
@@ -58,24 +58,31 @@ case class Btb() extends Component {
   val TAGE_TAG_HIGH = TAGE_TAG_LOW + TAGE_TAG_BITS - 1
   val TAGE_VALID_BIT = TAGE_ENTRY_BITS - 1
   val TageHistoryLengths = Seq(4, 16, 64, 256)
+  val TAGE_RESET_ENTRY = B(BigInt(3) << TAGE_CTR_LOW, TAGE_ENTRY_BITS bits)
 
   // --- memories / registers ---
   val TARGET_BTB_BANKS = 2
+  val TARGET_BTB_WAYS = 2
   val TARGET_BTB_SETS = CpuDefs.BTB_ENTRY_NUM
   val TARGET_BTB_SET_BITS = log2Up(TARGET_BTB_SETS)
+  val TARGET_BTB_PHYS_INDEX_BITS = 1 + TARGET_BTB_SET_BITS
   val TARGET_BTB_TAG_LOW = 3 + TARGET_BTB_SET_BITS
   val TARGET_BTB_TAG_BITS = 32 - TARGET_BTB_TAG_LOW
   val TARGET_BTB_PAYLOAD_BITS = TARGET_BTB_TAG_BITS + 30
+  require(CpuDefs.BTB_INDEX_WD == TARGET_BTB_PHYS_INDEX_BITS + 1)
 
   // Tags and targets use indexed distributed RAM. Valid bits stay in resettable
   // registers so the payload memories do not need external initialization files.
-  val target_btb = Array.tabulate(TARGET_BTB_BANKS) { bank =>
+  val target_btb = Array.tabulate(TARGET_BTB_BANKS, TARGET_BTB_WAYS) { (bank, way) =>
     val table = Mem(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_SETS)
-    table.setName(s"target_btb_$bank")
+    table.setName(s"target_btb_${bank}_$way")
     table.addAttribute("ram_style", "distributed")
     table
   }
-  val target_btb_valid = Vec.fill(TARGET_BTB_BANKS)(Reg(Bits(TARGET_BTB_SETS bits)) init 0)
+  val target_btb_valid = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(
+    Reg(Bits(TARGET_BTB_SETS bits)) init 0)
+  // Each bit names the next victim way for its bank/set.
+  val target_btb_replace = Vec.fill(TARGET_BTB_BANKS)(Reg(Bits(TARGET_BTB_SETS bits)) init 0)
   val base_counter = Vec(Reg(Bits(2 bits)) init B"2'b01", CpuDefs.BTB_ENTRY_NUM)
 
   // Each TAGE table needs two prediction reads and one training read. Explicit
@@ -84,15 +91,35 @@ case class Btb() extends Component {
   def tageTable(name: String): Mem[Bits] = {
     val table = Mem(Bits(TAGE_ENTRY_BITS bits), CpuDefs.BTB_ENTRY_NUM)
     table.setName(name)
-    table.initBigInt(Seq.fill(CpuDefs.BTB_ENTRY_NUM)(BigInt(3) << TAGE_CTR_LOW))
     table.addAttribute("ram_style", "distributed")
     table
   }
   val tage_fetch0_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_fetch0_$level"))
   val tage_fetch1_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_fetch1_$level"))
   val tage_operate_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_operate_$level"))
+  val tageInitActive = Reg(Bool()) init True
+  val tageInitAddress = Reg(UInt(TAGE_INDEX_BITS bits)) init 0
+
+  when(tageInitActive) {
+    when(tageInitAddress === U(CpuDefs.BTB_ENTRY_NUM - 1, TAGE_INDEX_BITS bits)) {
+      tageInitActive := False
+    } otherwise {
+      tageInitAddress := tageInitAddress + 1
+    }
+  }
+
   val global_history = Reg(Bits(TAGE_HISTORY_BITS bits)) init 0
   global_history.addAttribute("max_fanout", "16")
+  // Maintain the three folded forms incrementally when history advances. This
+  // keeps the 256-bit history XOR trees out of both prediction read ports.
+  val tageIndexHistory = Vec.fill(TAGE_LEVELS)(Reg(Bits(TAGE_INDEX_BITS bits)) init 0)
+  val tageTagHistory0 = Vec.fill(TAGE_LEVELS)(Reg(Bits(TAGE_TAG_BITS bits)) init 0)
+  val tageTagHistory1 = Vec.fill(TAGE_LEVELS)(Reg(Bits((TAGE_TAG_BITS - 1) bits)) init 0)
+  for (level <- 0 until TAGE_LEVELS) {
+    tageIndexHistory(level).addAttribute("max_fanout", "8")
+    tageTagHistory0(level).addAttribute("max_fanout", "8")
+    tageTagHistory1(level).addAttribute("max_fanout", "8")
+  }
 
   val ras_pc      = Vec(Reg(Bits(30 bits)), 16)
   val ras_valid   = Reg(Bits(16 bits)) init 0
@@ -141,25 +168,24 @@ case class Btb() extends Component {
   def satDec(value: Bits): Bits = Mux(!value.orR, value, (value.asUInt - 1).asBits.resize(value.getWidth))
   def satUpdate(value: Bits, taken: Bool): Bits = Mux(taken, satInc(value), satDec(value))
 
-  def foldHistory(history: Bits, historyLength: Int, width: Int): Bits = {
-    var folded: Bits = B(0, width bits)
-    for (offset <- 0 until historyLength by width) {
-      val chunkWidth = Math.min(width, historyLength - offset)
-      val chunk = history(offset + chunkWidth - 1 downto offset).resize(width)
-      folded = folded ^ chunk
-    }
-    folded
+  def advanceFoldedHistory(folded: Bits, historyLength: Int, newestBit: Bool): Bits = {
+    val width = folded.getWidth
+    val rotated = folded(width - 2 downto 0) ## folded(width - 1)
+    val newest = Mux(newestBit, B(1, width bits), B(0, width bits))
+    val outgoingMask = B(BigInt(1) << (historyLength % width), width bits)
+    val outgoing = Mux(global_history(historyLength - 1), outgoingMask, B(0, width bits))
+    rotated ^ newest ^ outgoing
   }
 
   def tageIndex(pc: Bits, level: Int): Bits = {
     pc(8 downto 2) ^
       pc(15 downto 9) ^
-      foldHistory(global_history, TageHistoryLengths(level), TAGE_INDEX_BITS)
+      tageIndexHistory(level)
   }
 
   def tageTagHash(pc: Bits, level: Int): Bits = {
-    val folded0 = foldHistory(global_history, TageHistoryLengths(level), TAGE_TAG_BITS)
-    val folded1 = foldHistory(global_history, TageHistoryLengths(level), TAGE_TAG_BITS - 1).resize(TAGE_TAG_BITS)
+    val folded0 = tageTagHistory0(level)
+    val folded1 = tageTagHistory1(level).resize(TAGE_TAG_BITS)
     pc(9 downto 2) ^ folded0 ^ (folded1.asUInt << 1).resize(TAGE_TAG_BITS).asBits
   }
 
@@ -174,7 +200,7 @@ case class Btb() extends Component {
       tag(level) := tageTagHash(pc, level)
       val table = if (port == 0) tage_fetch0_tables(level) else tage_fetch1_tables(level)
       entry(level) := table.readAsync(index(level).asUInt)
-      hit(level) := entry(level)(TAGE_VALID_BIT) &&
+      hit(level) := !tageInitActive && entry(level)(TAGE_VALID_BIT) &&
         (entry(level)(TAGE_TAG_HIGH downto TAGE_TAG_LOW) === tag(level))
     }
 
@@ -207,7 +233,7 @@ case class Btb() extends Component {
     operate_tage_index(level) := tageIndex(io.input.operate_pc, level)
     operate_tage_tag(level) := tageTagHash(io.input.operate_pc, level)
     operate_tage_entry(level) := tage_operate_tables(level).readAsync(operate_tage_index(level).asUInt)
-    operate_tage_hit(level) := operate_tage_entry(level)(TAGE_VALID_BIT) &&
+    operate_tage_hit(level) := !tageInitActive && operate_tage_entry(level)(TAGE_VALID_BIT) &&
       (operate_tage_entry(level)(TAGE_TAG_HIGH downto TAGE_TAG_LOW) === operate_tage_tag(level))
     operate_tage_taken(level) := operate_tage_entry(level)(TAGE_CTR_HIGH)
   }
@@ -223,7 +249,8 @@ case class Btb() extends Component {
       Mux(operate_tage_hit(1), operate_tage_taken(1),
         Mux(operate_tage_hit(0), operate_tage_taken(0), base_counter(operate_base_index.asUInt)(1)))))
 
-  val tage_allocate_need = bht_update_en && (!operate_provider_hit || io.input.pre_error)
+  val tage_allocate_need = !tageInitActive && bht_update_en &&
+    (!operate_provider_hit || io.input.pre_error)
   val tage_allocate_ok = Bits(TAGE_LEVELS bits)
   for (level <- 0 until TAGE_LEVELS) {
     val longerThanProvider = !operate_provider_hit || (U(level, 2 bits) > operate_provider_level.asUInt)
@@ -246,7 +273,8 @@ case class Btb() extends Component {
     }
   }
 
-  val tage_write_enable = io.input.operate_en && !io.input.pop_ras && bht_update_en
+  val tage_write_enable = !tageInitActive && io.input.operate_en &&
+    !io.input.pop_ras && bht_update_en
   for (level <- 0 until TAGE_LEVELS) {
     val providerSelected = operate_provider_hit &&
       (operate_provider_level.asUInt === U(level, 2 bits))
@@ -264,17 +292,23 @@ case class Btb() extends Component {
       Mux(io.input.right_orien, B"3'b100", B"3'b011") ## B"2'b00"
     val writeData = Mux(tage_allocate_select(level), allocatedEntry, providerEntry)
 
-    tage_fetch0_tables(level).write(operate_tage_index(level).asUInt, writeData, writeEnable)
-    tage_fetch1_tables(level).write(operate_tage_index(level).asUInt, writeData, writeEnable)
-    tage_operate_tables(level).write(operate_tage_index(level).asUInt, writeData, writeEnable)
+    val tableWriteAddress = Mux(tageInitActive, tageInitAddress,
+      operate_tage_index(level).asUInt)
+    val tableWriteData = Mux(tageInitActive, TAGE_RESET_ENTRY, writeData)
+    val tableWriteEnable = tageInitActive || writeEnable
+
+    tage_fetch0_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
+    tage_fetch1_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
+    tage_operate_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
   }
 
-  // Direct-mapped target updates use the predicted physical index for an
-  // existing entry and the branch PC for allocation.
+  // Existing entries carry their way through the pipeline. Allocations prefer
+  // an invalid way, then use the per-set pseudo-LRU victim bit.
   val operateTargetIndex = io.input.operate_pc(2) ##
     io.input.operate_pc(TARGET_BTB_TAG_LOW - 1 downto 3)
-  val targetUpdateIndex = Mux(io.input.add_entry, operateTargetIndex, io.input.operate_index)
-  val targetUpdateBank = targetUpdateIndex(CpuDefs.BTB_INDEX_WD - 1)
+  val targetUpdateIndex = Mux(io.input.add_entry, operateTargetIndex,
+    io.input.operate_index(TARGET_BTB_PHYS_INDEX_BITS - 1 downto 0))
+  val targetUpdateBank = targetUpdateIndex(TARGET_BTB_PHYS_INDEX_BITS - 1)
   val targetUpdateSet = targetUpdateIndex(TARGET_BTB_SET_BITS - 1 downto 0).asUInt
   val targetUpdatePayload = io.input.operate_pc(31 downto TARGET_BTB_TAG_LOW) ##
     io.input.right_target(31 downto 2)
@@ -283,14 +317,30 @@ case class Btb() extends Component {
 
   for (bank <- 0 until TARGET_BTB_BANKS) {
     val bankSelected = targetUpdateBank === (if (bank == 0) False else True)
-    target_btb(bank).write(targetUpdateSet, targetUpdatePayload, targetPayloadWrite && bankSelected)
+    val way0Invalid = !target_btb_valid(bank)(0)(targetUpdateSet)
+    val way1Invalid = !target_btb_valid(bank)(1)(targetUpdateSet)
+    val allocateWay = Mux(way0Invalid, False,
+      Mux(way1Invalid, True, target_btb_replace(bank)(targetUpdateSet)))
+    val updateWay = Mux(io.input.add_entry, allocateWay,
+      io.input.operate_index(CpuDefs.BTB_INDEX_WD - 1))
 
-    when(io.input.operate_en && !io.input.pop_ras && bankSelected) {
-      when(io.input.delete_entry) {
-        target_btb_valid(bank)(targetUpdateSet) := False
-      } elsewhen(io.input.add_entry || io.input.target_error) {
-        target_btb_valid(bank)(targetUpdateSet) := True
+    for (way <- 0 until TARGET_BTB_WAYS) {
+      val waySelected = updateWay === (if (way == 0) False else True)
+      target_btb(bank)(way).write(targetUpdateSet, targetUpdatePayload,
+        targetPayloadWrite && bankSelected && waySelected)
+
+      when(io.input.operate_en && !io.input.pop_ras && bankSelected && waySelected) {
+        when(io.input.delete_entry) {
+          target_btb_valid(bank)(way)(targetUpdateSet) := False
+        } elsewhen(io.input.add_entry || io.input.target_error) {
+          target_btb_valid(bank)(way)(targetUpdateSet) := True
+        }
       }
+    }
+
+    when(io.input.operate_en && !io.input.pop_ras && bankSelected &&
+        (io.input.add_entry || io.input.target_error || io.input.pre_error || io.input.pre_right)) {
+      target_btb_replace(bank)(targetUpdateSet) := !updateWay
     }
   }
 
@@ -300,6 +350,14 @@ case class Btb() extends Component {
       base_counter(operate_base_index.asUInt) :=
         satUpdate(base_counter(operate_base_index.asUInt), io.input.right_orien)
 
+      for (level <- 0 until TAGE_LEVELS) {
+        tageIndexHistory(level) := advanceFoldedHistory(
+          tageIndexHistory(level), TageHistoryLengths(level), io.input.right_orien)
+        tageTagHistory0(level) := advanceFoldedHistory(
+          tageTagHistory0(level), TageHistoryLengths(level), io.input.right_orien)
+        tageTagHistory1(level) := advanceFoldedHistory(
+          tageTagHistory1(level), TageHistoryLengths(level), io.input.right_orien)
+      }
       global_history := global_history(TAGE_HISTORY_BITS - 2 downto 0) ## io.input.right_orien.asBits
     }
   } elsewhen(io.input.operate_en && io.input.pop_ras) {
@@ -318,28 +376,51 @@ case class Btb() extends Component {
   targetBankReadSet(0) := Mux(fetch_pc_r(2), fetch1TargetSet, fetchTargetSet)
   targetBankReadSet(1) := Mux(fetch_pc_r(2), fetchTargetSet, fetch1TargetSet)
 
-  val targetBankPayload = Vec(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_BANKS)
-  val targetBankValid = Vec(Bool(), TARGET_BTB_BANKS)
+  val targetBankPayload = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(
+    Bits(TARGET_BTB_PAYLOAD_BITS bits))
+  val targetBankValid = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(Bool())
   for (bank <- 0 until TARGET_BTB_BANKS) {
-    targetBankPayload(bank) := target_btb(bank).readAsync(targetBankReadSet(bank))
-    targetBankValid(bank) := target_btb_valid(bank)(targetBankReadSet(bank))
+    for (way <- 0 until TARGET_BTB_WAYS) {
+      targetBankPayload(bank)(way) := target_btb(bank)(way).readAsync(targetBankReadSet(bank))
+      targetBankValid(bank)(way) := target_btb_valid(bank)(way)(targetBankReadSet(bank))
+    }
   }
 
-  val fetchTargetPayload = Mux(fetch_pc_r(2), targetBankPayload(1), targetBankPayload(0))
-  val fetch1TargetPayload = Mux(fetch_pc1_r(2), targetBankPayload(1), targetBankPayload(0))
-  val fetchTargetValid = Mux(fetch_pc_r(2), targetBankValid(1), targetBankValid(0))
-  val fetch1TargetValid = Mux(fetch_pc1_r(2), targetBankValid(1), targetBankValid(0))
+  val fetchTargetPayload = Vec(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_WAYS)
+  val fetch1TargetPayload = Vec(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_WAYS)
+  val fetchTargetMatch = Bits(TARGET_BTB_WAYS bits)
+  val fetch1TargetMatch = Bits(TARGET_BTB_WAYS bits)
+  for (way <- 0 until TARGET_BTB_WAYS) {
+    fetchTargetPayload(way) := Mux(fetch_pc_r(2),
+      targetBankPayload(1)(way), targetBankPayload(0)(way))
+    fetch1TargetPayload(way) := Mux(fetch_pc1_r(2),
+      targetBankPayload(1)(way), targetBankPayload(0)(way))
+    val fetchTargetValid = Mux(fetch_pc_r(2),
+      targetBankValid(1)(way), targetBankValid(0)(way))
+    val fetch1TargetValid = Mux(fetch_pc1_r(2),
+      targetBankValid(1)(way), targetBankValid(0)(way))
+    fetchTargetMatch(way) := fetch_en_r && fetchTargetValid &&
+      (fetchTargetPayload(way)(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
+        fetch_pc_r(31 downto TARGET_BTB_TAG_LOW))
+    fetch1TargetMatch(way) := fetch_en_r && fetch1TargetValid &&
+      (fetch1TargetPayload(way)(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
+        fetch_pc1_r(31 downto TARGET_BTB_TAG_LOW))
+  }
 
-  btb_match := fetch_en_r && fetchTargetValid &&
-    (fetchTargetPayload(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
-      fetch_pc_r(31 downto TARGET_BTB_TAG_LOW))
-  btb_match1 := fetch_en_r && fetch1TargetValid &&
-    (fetch1TargetPayload(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
-      fetch_pc1_r(31 downto TARGET_BTB_TAG_LOW))
-  btb_match_target := fetchTargetPayload(29 downto 0)
-  btb_match1_target := fetch1TargetPayload(29 downto 0)
-  btb_match_index := fetch_pc_r(2) ## fetch_pc_r(TARGET_BTB_TAG_LOW - 1 downto 3)
-  btb_match1_index := fetch_pc1_r(2) ## fetch_pc1_r(TARGET_BTB_TAG_LOW - 1 downto 3)
+  btb_match := fetchTargetMatch.orR
+  btb_match1 := fetch1TargetMatch.orR
+  val btbMatchWay = Tools.encode(fetchTargetMatch)
+  val btbMatch1Way = Tools.encode(fetch1TargetMatch)
+  btb_match_target := (0 until TARGET_BTB_WAYS)
+    .map(way => Mux(fetchTargetMatch(way), fetchTargetPayload(way)(29 downto 0), B(0, 30 bits)))
+    .reduce(_ | _)
+  btb_match1_target := (0 until TARGET_BTB_WAYS)
+    .map(way => Mux(fetch1TargetMatch(way), fetch1TargetPayload(way)(29 downto 0), B(0, 30 bits)))
+    .reduce(_ | _)
+  btb_match_index := btbMatchWay ## fetch_pc_r(2) ##
+    fetch_pc_r(TARGET_BTB_TAG_LOW - 1 downto 3)
+  btb_match1_index := btbMatch1Way ## fetch_pc1_r(2) ##
+    fetch_pc1_r(TARGET_BTB_TAG_LOW - 1 downto 3)
 
   // JIRL/RAS lookup remains a small 16-entry CAM.
   for (i <- 0 until 16) {

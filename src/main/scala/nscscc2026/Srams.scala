@@ -41,15 +41,37 @@ case class TagvSram() extends Component {
 
     val output = new Bundle {
       val douta = out Bits (CacheConfig.TagvWidth bits)
+      val initialized = out Bool ()
     }
   }
   val mem = Mem(Bits(CacheConfig.TagvWidth bits), CacheConfig.Sets)
   mem.addAttribute("ram_style", "block")
+
+  // Inferred block RAM has no portable reset value. Sweep the valid bits
+  // through the normal write port before either cache accepts a request.
+  val initActive = Reg(Bool()) init True
+  val initAddress = Reg(UInt(CacheConfig.IndexWidth bits)) init 0
+  val normalWrite = io.input.ena && io.input.wea
+  val writeAddress = Mux(initActive, initAddress, io.input.addra.asUInt)
+  val writeData = Mux(initActive, B(0, CacheConfig.TagvWidth bits), io.input.dina)
+
+  when(initActive) {
+    when(initAddress === U(CacheConfig.Sets - 1, CacheConfig.IndexWidth bits)) {
+      initActive := False
+    } otherwise {
+      initAddress := initAddress + 1
+    }
+  }
+
   mem.write(
-    address = io.input.addra.asUInt,
-    data    = io.input.dina,
-    enable  = io.input.ena && io.input.wea
+    address = writeAddress,
+    data    = writeData,
+    enable  = initActive || normalWrite
   )
-  io.output.douta := mem.readSync(io.input.addra.asUInt, enable = io.input.ena && !io.input.wea)
+  io.output.douta := mem.readSync(
+    io.input.addra.asUInt,
+    enable = !initActive && io.input.ena && !io.input.wea
+  )
+  io.output.initialized := !initActive
 }
 

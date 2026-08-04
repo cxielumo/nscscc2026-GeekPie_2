@@ -252,25 +252,30 @@ case class MemStage() extends Component {
   val sram_addr_low2bit = active_error_va(1) ## active_error_va(0)
   val low2u             = sram_addr_low2bit.asUInt
 
-  val mem_byteLoaded = Mux(low2u === 0, mem_rdata(7 downto 0), B(0, 8 bits)) |
-      Mux(low2u === 1, mem_rdata(15 downto 8), B(0, 8 bits)) |
-      Mux(low2u === 2, mem_rdata(23 downto 16), B(0, 8 bits)) |
-      Mux(low2u === 3, mem_rdata(31 downto 24), B(0, 8 bits))
+  val mem_byteLoaded = Tools.balancedBitsOr(Seq(
+    Mux(low2u === 0, mem_rdata(7 downto 0), B(0, 8 bits)),
+    Mux(low2u === 1, mem_rdata(15 downto 8), B(0, 8 bits)),
+    Mux(low2u === 2, mem_rdata(23 downto 16), B(0, 8 bits)),
+    Mux(low2u === 3, mem_rdata(31 downto 24), B(0, 8 bits))
+  ))
 
-  val mem_halfLoaded = Mux(low2u === 0, mem_rdata(15 downto 0), B(0, 16 bits)) |
-      Mux(low2u === 2, mem_rdata(31 downto 16), B(0, 16 bits))
+  val mem_halfLoaded = Tools.balancedBitsOr(Seq(
+    Mux(low2u === 0, mem_rdata(15 downto 0), B(0, 16 bits)),
+    Mux(low2u === 2, mem_rdata(31 downto 16), B(0, 16 bits))
+  ))
 
   val byteSext = Mux(mem_byteLoaded(7),  B"24'hffffff", B(0, 24 bits)) ## mem_byteLoaded
   val byteZext = B(0, 24 bits) ## mem_byteLoaded
   val halfSext = Mux(mem_halfLoaded(15), B"16'hffff",   B(0, 16 bits)) ## mem_halfLoaded
   val halfZext = B(0, 16 bits) ## mem_halfLoaded
 
-  val mem_result =
-    Mux(active_mem_size(0) &&  active_mem_sign_exted, byteSext, B(0, 32 bits)) |
-        Mux(active_mem_size(0) && !active_mem_sign_exted, byteZext, B(0, 32 bits)) |
-        Mux(active_mem_size(1) &&  active_mem_sign_exted, halfSext, B(0, 32 bits)) |
-        Mux(active_mem_size(1) && !active_mem_sign_exted, halfZext, B(0, 32 bits)) |
-        Mux(active_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
+  val mem_result = Tools.balancedBitsOr(Seq(
+    Mux(active_mem_size(0) &&  active_mem_sign_exted, byteSext, B(0, 32 bits)),
+    Mux(active_mem_size(0) && !active_mem_sign_exted, byteZext, B(0, 32 bits)),
+    Mux(active_mem_size(1) &&  active_mem_sign_exted, halfSext, B(0, 32 bits)),
+    Mux(active_mem_size(1) && !active_mem_sign_exted, halfZext, B(0, 32 bits)),
+    Mux(active_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
+  ))
 
   // sc_cancel_req is used by mem_final_result; declare paddr / sc first
   val paddr      = io.input.data_tlb_ppn ## active_error_va(11 downto 0)      // 32 bits

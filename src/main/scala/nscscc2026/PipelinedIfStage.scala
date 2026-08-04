@@ -171,11 +171,10 @@ case class PipelinedIfStage() extends Component {
   val candidateAddrTrans = pagingMode && !candidateDmw0 && !candidateDmw1
   val candidateAdef = candidatePc(1 downto 0).orR
 
-  val tlbExcpTlbr = predictionValid && resultAddrTrans &&
-    io.input.inst_tlb_valid && !io.input.inst_tlb_found
-  val tlbExcpPif = predictionValid && resultAddrTrans &&
-    io.input.inst_tlb_valid && !io.input.inst_tlb_v
-  val tlbExcpPpi = predictionValid && resultAddrTrans && io.input.inst_tlb_valid &&
+  val tlbLookupValid = predictionValid && resultAddrTrans && io.input.inst_tlb_valid
+  val tlbExcpTlbr = tlbLookupValid && !io.input.inst_tlb_found
+  val tlbExcpPif = tlbLookupValid && io.input.inst_tlb_found && !io.input.inst_tlb_v
+  val tlbExcpPpi = tlbLookupValid && io.input.inst_tlb_found && io.input.inst_tlb_v &&
     (io.input.csr_plv.asUInt > io.input.inst_tlb_plv.asUInt)
   val resultTlbExcp = tlbExcpTlbr || tlbExcpPif || tlbExcpPpi
   val resultTlbExcpNum = tlbExcpPpi ## tlbExcpPif ## tlbExcpTlbr ## False
@@ -183,8 +182,9 @@ case class PipelinedIfStage() extends Component {
   val totalBuffered = requestCount.resize(5) + responseCount.resize(5)
   val hasCredit = totalBuffered < U(ResponseDepth, 5 bits)
   val fetchRepair = Bool()
-  val issueAllowed = candidateValid && hasCredit && !externalFlush &&
+  val issueResourcesReady = candidateValid && hasCredit &&
     !frontendLock && !idleLock && !resultTlbExcp && !fetchRepair
+  val issueAllowed = issueResourcesReady && !externalFlush
   val cacheIssueValid = issueAllowed && !candidateAdef
   val cacheIssue = cacheIssueValid && io.input.inst_addr_ok
   val syntheticIssue = issueAllowed && candidateAdef

@@ -927,11 +927,26 @@ case class IdStage() extends Component {
   val excp     = Bool()
   val excp_ine = Bool()
   val excp_ipe = Bool()
-  excp := excp_ipe | inst_syscall | inst_break | id_excp | excp_ine | io.input.has_int
-  val excp_num = excp_ipe ## excp_ine ## inst_break ## inst_syscall ## id_excp_num ## io.input.has_int
+  // Exceptions detected by an earlier pipeline stage take priority over
+  // decode exceptions, while interrupts take priority over both.  Besides
+  // implementing the architectural priority, this keeps excp_num one-hot for
+  // synthetic fetch-exception instructions whose placeholder opcode is zero.
+  val fetchExcp = id_excp && !io.input.has_int
+  val decodeExcpAllowed = !id_excp && !io.input.has_int
+  val selectedIpe = excp_ipe && decodeExcpAllowed
+  val selectedIne = excp_ine && decodeExcpAllowed
+  val selectedBreak = inst_break && decodeExcpAllowed
+  val selectedSyscall = inst_syscall && decodeExcpAllowed
+  val fetchExcpNum = Mux(fetchExcp, id_excp_num, B(0, 4 bits))
+  excp := io.input.has_int | fetchExcp | selectedIpe | selectedIne |
+    selectedBreak | selectedSyscall
+  val excp_num = selectedIpe ## selectedIne ## selectedBreak ##
+    selectedSyscall ## fetchExcpNum ## io.input.has_int
 
   io.output.rd_csr_addr := csr_idx
-  io.output.cpucfg_addr := (rj_value(13 downto 0).asUInt + U(0x00b0, 14 bits)).asBits
+  // Csr compares against unbiased CPUCFG indices, avoiding an adder on the
+  // forwarded load -> CPUCFG read path.
+  io.output.cpucfg_addr := rj_value(13 downto 0)
 
   // when cache operate icache, will refetch inst after this inst.
   val refetch = (inst_tlbwr || inst_tlbfill || inst_tlbrd || inst_invtlb || inst_ibar) && id_valid // this inst will change addr trans

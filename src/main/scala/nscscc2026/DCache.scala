@@ -116,6 +116,7 @@ case class DCache() extends Component {
   val way_tagv_douta = Vec.fill(CacheConfig.Ways)(Bits(CacheConfig.TagvWidth bits))
   val way_tagv_ena   = Vec.fill(CacheConfig.Ways)(Bool())
   val way_tagv_wea   = Vec.fill(CacheConfig.Ways)(Bool())
+  val way_tagv_initialized = Bits(CacheConfig.Ways bits)
 
   val wr_match_way_bank = Vec.fill(CacheConfig.Ways)(Vec.fill(CacheConfig.Banks)(Bool()))
 
@@ -379,7 +380,9 @@ case class DCache() extends Component {
   main_idle2lookup := !(write_state_is_full && ((write_buffer_offset(3 downto 2) === io.input.offset(3 downto 2)) || io.input.dcacop_op_en)) &&
       !prefetch_merge_addr_ok
 
-  io.output.dcache_empty := main_state_is_idle && !pending_valid && !prefetch_merge_pending
+  val tagvInitialized = way_tagv_initialized.andR
+  io.output.dcache_empty := tagvInitialized && main_state_is_idle &&
+      !pending_valid && !prefetch_merge_pending
   // addr_ok logic
 
   /*===================================main state lookup======================================*/
@@ -409,7 +412,8 @@ case class DCache() extends Component {
 
   // Capacity-based ready removes the current hit result from the EXE ready
   // path.  A blocked request is accepted into pending and replayed in order.
-  addr_ok := ((main_state === main_idle) || (main_state === main_lookup)) && !pending_valid
+  addr_ok := tagvInitialized &&
+      ((main_state === main_idle) || (main_state === main_lookup)) && !pending_valid
   io.output.addr_ok := addr_ok
 
   accepting_request := req_or_inst_valid && addr_ok && !prefetch_merge_addr_ok
@@ -430,9 +434,8 @@ case class DCache() extends Component {
     way_load_word(i) := way_bank_douta(i)(request_buffer_offset(3 downto 2).asUInt)
   }
 
-  load_res := (0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits)))
-    .reduce(_ | _)
+  load_res := Tools.balancedBitsOr((0 until CacheConfig.Ways)
+    .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits))))
 
   request_uncache_en := Mux(request_buffer_translation_stored,
     request_buffer_uncache_en, io.input.uncache_en) && !request_buffer_dcacop
@@ -685,6 +688,7 @@ case class DCache() extends Component {
     u.io.input.addra := way_tagv_addra(i)
     u.io.input.dina  := way_tagv_dina(i)
     way_tagv_douta(i) := u.io.output.douta
+    way_tagv_initialized(i) := u.io.output.initialized
     u.io.input.ena := way_tagv_ena(i)
     u.io.input.wea := way_tagv_wea(i)
     u

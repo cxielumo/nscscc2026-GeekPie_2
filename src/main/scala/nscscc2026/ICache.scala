@@ -125,6 +125,7 @@ case class ICache() extends Component {
   val way_tagv_douta = Vec.fill(CacheConfig.Ways)(Bits(CacheConfig.TagvWidth bits))
   val way_tagv_ena   = Vec.fill(CacheConfig.Ways)(Bool())
   val way_tagv_wea   = Vec.fill(CacheConfig.Ways)(Bool())
+  val way_tagv_initialized = Bits(CacheConfig.Ways bits)
 
   val way_hit   = Bits(CacheConfig.Ways bits)
   val way_valid = Bits(CacheConfig.Ways bits)
@@ -395,7 +396,8 @@ case class ICache() extends Component {
   /*====================================main state idle=======================================*/
 
 
-  io.output.icache_unbusy := main_state_is_idle && !pending_valid
+  val tagvInitialized = way_tagv_initialized.andR
+  io.output.icache_unbusy := tagvInitialized && main_state_is_idle && !pending_valid
 
   /*===================================main state lookup======================================*/
 
@@ -439,11 +441,13 @@ case class ICache() extends Component {
 
   // Ready depends only on register capacity.  The pending group absorbs a
   // request if the active lookup unexpectedly cannot retire.
-  io.output.addr_ok := ((main_state === main_idle) || (main_state === main_lookup)) &&
+  io.output.addr_ok := tagvInitialized &&
+      ((main_state === main_idle) || (main_state === main_lookup)) &&
       !pending_valid && !io.input.icacop_op_en
 
   accepting_request := io.input.valid && io.output.addr_ok
-  accepting_cacop := main_state_is_idle && !pending_valid && io.input.icacop_op_en
+  accepting_cacop := tagvInitialized && main_state_is_idle &&
+      !pending_valid && io.input.icacop_op_en
   direct_accept := accepting_request &&
       ((main_state === main_idle) || lookup_retires ||
        ((main_state === main_lookup) && !lookup_valid))
@@ -669,7 +673,7 @@ case class ICache() extends Component {
 
   /*===============================bank addra logic==============================*/
 
-  // Replicate the address/select cone per pair of ways.  Each local copy drives
+  // Replicate the address/select cone per pair of ways. Each local copy drives
   // eight data banks and two tag RAMs instead of one shared cone driving all RAMs.
   for (g <- 0 until RamFanoutGroups) {
     array_read_new_request(g) := direct_accept || accepting_cacop
@@ -745,6 +749,7 @@ case class ICache() extends Component {
     u.io.input.addra := way_tagv_addra(i)
     u.io.input.dina  := way_tagv_dina(i)
     way_tagv_douta(i) := u.io.output.douta
+    way_tagv_initialized(i) := u.io.output.initialized
     u.io.input.ena   := way_tagv_ena(i)
     u.io.input.wea   := way_tagv_wea(i)
     u
