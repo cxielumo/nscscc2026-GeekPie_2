@@ -99,7 +99,7 @@ case class PipelinedIfStage() extends Component {
       val inst_addr_trans_en = out Bool()
       val dmw0_en = out Bool()
       val dmw1_en = out Bool()
-      val frontend_flush = out Bool()
+      val icache_repair_flush = out Bool()
     }
   }
 
@@ -155,14 +155,31 @@ case class PipelinedIfStage() extends Component {
   val fallThroughPc8 = (predictionBasePc.asUInt + U(8, 32 bits)).asBits
   fallThroughPc4.addAttribute("keep", "true")
   fallThroughPc8.addAttribute("keep", "true")
-  val predictedFallThroughPc = Mux(resultFetchTwo, fallThroughPc8, fallThroughPc4)
-  val predictedPc = Mux(io.input.btb_en && io.input.btb_taken,
-    io.input.btb_ret_pc,
-    Mux(resultFetchTwo && io.input.btb1_en && io.input.btb1_taken,
-      io.input.btb1_ret_pc, predictedFallThroughPc))
   val candidateFromStored = storedCandidateValid
+
+  def buildPredictedPc(): Bits = {
+    val predictedFallThroughPc = Mux(resultFetchTwo, fallThroughPc8, fallThroughPc4)
+    Mux(io.input.btb_en && io.input.btb_taken,
+      io.input.btb_ret_pc,
+      Mux(resultFetchTwo && io.input.btb1_en && io.input.btb1_taken,
+        io.input.btb1_ret_pc, predictedFallThroughPc))
+  }
+
+  def buildCandidatePc(): Bits = Mux(candidateFromStored, storedCandidatePc, buildPredictedPc())
+
+  val predictedPc = buildPredictedPc()
   val candidateValid = storedCandidateValid || predictionValid
   val candidatePc = Mux(candidateFromStored, storedCandidatePc, predictedPc)
+  val candidatePcBtb = buildCandidatePc()
+  val candidatePcTlb = buildCandidatePc()
+  val candidatePcIcache = buildCandidatePc()
+
+  candidatePcBtb.addAttribute("keep", "true")
+  candidatePcBtb.addAttribute("max_fanout", "32")
+  candidatePcTlb.addAttribute("keep", "true")
+  candidatePcTlb.addAttribute("max_fanout", "32")
+  candidatePcIcache.addAttribute("keep", "true")
+  candidatePcIcache.addAttribute("max_fanout", "32")
 
   val pagingMode = io.input.csr_pg && !io.input.csr_da
   val directMode = io.input.csr_da && !io.input.csr_pg
@@ -207,16 +224,20 @@ case class PipelinedIfStage() extends Component {
   val responseSpace = responseCount =/= ResponseDepth
   val requestReady = requestCount =/= 0 &&
     (requestHead.synthetic || io.input.inst_data_ok)
-  val requestPop = requestReady && responseSpace && !externalFlush
+  val requestPopEligible = requestReady && responseSpace
+  val requestPop = requestPopEligible && !externalFlush
   val responseHasSecond = requestHead.fetchTwo && io.input.inst_rdata_next_valid &&
     !requestHead.btbTaken && !requestHead.synthetic && !requestHead.excp
   // Cache misses can acknowledge the requested beat before the following word
   // is available. Repair only that rare fetch-width mismatch.
-  fetchRepair := requestPop && requestHead.fetchTwo &&
+  val repairCandidate = requestPopEligible && requestHead.fetchTwo &&
     !io.input.inst_rdata_next_valid && !requestHead.btbTaken &&
     !requestHead.synthetic && !requestHead.excp
+  fetchRepair := repairCandidate && !externalFlush
 
-  io.output.frontend_flush := fetchRepair
+  // Top already ORs every external flush into ICache. Exporting the ungated
+  // candidate removes the externalFlush -> fetchRepair reconvergent timing arc.
+  io.output.icache_repair_flush := repairCandidate
 
   val incomingResponse = IfToIdPayload()
   incomingResponse.id_slot1_valid := responseHasSecond
@@ -395,10 +416,10 @@ case class PipelinedIfStage() extends Component {
   io.output.inst_valid := cacheIssueValid
   io.output.inst_uncache_en := resultTranslationUncache
   io.output.tlb_excp_cancel_req := resultTlbExcp
-  io.output.fetch_pc := candidatePc
+  io.output.fetch_pc := candidatePcBtb
   io.output.fetch_en := cacheIssue
-  io.output.inst_addr := candidatePc
-  io.output.inst_tlb_addr := candidatePc
+  io.output.inst_addr := candidatePcIcache
+  io.output.inst_tlb_addr := candidatePcTlb
   io.output.inst_addr_trans_en := candidateAddrTrans
   io.output.dmw0_en := candidateDmw0
   io.output.dmw1_en := candidateDmw1

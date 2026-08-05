@@ -115,6 +115,7 @@ case class ICache() extends Component {
   require(CacheConfig.Ways % RamFanoutGroups == 0)
 
   val array_read_new_request = Vec.fill(RamFanoutGroups)(Bool())
+  val array_replay_select = Vec.fill(RamFanoutGroups)(Bool())
   val array_read_addr = Vec.fill(RamFanoutGroups)(Bits(CacheConfig.IndexWidth bits))
   val array_bank_ena = Vec.fill(RamFanoutGroups)(Bool())
   val array_tagv_ena = Vec.fill(RamFanoutGroups)(Bool())
@@ -135,6 +136,10 @@ case class ICache() extends Component {
   val way_hit   = Bits(CacheConfig.Ways bits)
   val way_valid = Bits(CacheConfig.Ways bits)
   val cache_hit = Bool()
+  val lookup_tag_group = Vec.fill(RamFanoutGroups)(Bits(CacheConfig.TagWidth bits))
+  val group_hit = Vec.fill(RamFanoutGroups)(Bool())
+  val group_load_res = Vec.fill(RamFanoutGroups)(Bits(32 bits))
+  val group_load_next_res = Vec.fill(RamFanoutGroups)(Bits(32 bits))
 
   way_hit.addAttribute("max_fanout", "16")
   val way_load_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
@@ -207,7 +212,7 @@ case class ICache() extends Component {
   val accepting_cacop   = Bool()
   val direct_accept     = Bool()
   val pending_accept    = Bool()
-  val replay_pending    = Bool()
+  val replay_fire       = Bool()
   val array_read_probe  = Bool()
   val lookup_retires    = Bool()
   val pending_line0_hit = Bool()
@@ -234,7 +239,7 @@ case class ICache() extends Component {
   // main loop
   switch(main_state) {
     is(main_idle) {
-      when(replay_pending) {
+      when(replay_fire) {
         main_state := main_lookup
         lookup_valid := True
       }.elsewhen(accepting_cacop) {
@@ -333,7 +338,7 @@ case class ICache() extends Component {
     request_buffer_translation_stored := True
   }
 
-  when(replay_pending) {
+  when(replay_fire) {
     request_buffer_index         := pending_index
     request_buffer_tag           := Mux(pending_translation_valid, pending_tag, io.input.tag)
     request_buffer_offset        := pending_offset
@@ -346,7 +351,7 @@ case class ICache() extends Component {
     request_buffer_translation_stored := True
   }
 
-  when(direct_accept || accepting_cacop || replay_pending) {
+  when(direct_accept || accepting_cacop || replay_fire) {
     request_buffer_killed := False
   }.elsewhen(io.input.buffer_flush) {
     // The active response belongs to the pre-flush PC.  Let an outstanding
@@ -368,7 +373,7 @@ case class ICache() extends Component {
     pending_valid             := False
     pending_translation_wait  := False
     pending_translation_valid := False
-  }.elsewhen(replay_pending) {
+  }.elsewhen(replay_fire) {
     pending_valid             := False
     pending_translation_wait  := False
     pending_translation_valid := False
@@ -422,13 +427,35 @@ case class ICache() extends Component {
   lookup_tlb_cancel := Mux(request_buffer_translation_stored,
     request_buffer_tlb_cancel, io.input.tlb_excp_cancel_req) && !request_buffer_icacop
 
-  // tag compare
+  // Keep each pair of ways physically local from tag comparison through data
+  // selection. The final merge only combines four group results.
+  for (g <- 0 until RamFanoutGroups) {
+    lookup_tag_group(g) := lookup_array_tag
+    lookup_tag_group(g).addAttribute("keep", "true")
+    lookup_tag_group(g).addAttribute("max_fanout", "8")
+  }
+
   for (i <- 0 until CacheConfig.Ways) {
+    val ramGroup = i / WaysPerRamFanoutGroup
     way_valid(i) := way_tagv_douta(i)(0)
     way_hit(i) := way_tagv_douta(i)(0) &&
-        (lookup_array_tag === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1)) // this signal will not maintain
+        (lookup_tag_group(ramGroup) === way_tagv_douta(i)(CacheConfig.TagvWidth - 1 downto 1))
   }
-  cache_hit := way_hit.orR && !(lookup_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
+
+  for (g <- 0 until RamFanoutGroups) {
+    val firstWay = g * WaysPerRamFanoutGroup
+    val lastWay = firstWay + WaysPerRamFanoutGroup
+    group_hit(g) := way_hit(lastWay - 1 downto firstWay).orR
+    group_hit(g).addAttribute("keep", "true")
+    group_load_res(g) := Tools.balancedBitsOr((firstWay until lastWay)
+      .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits))))
+    group_load_next_res(g) := Tools.balancedBitsOr((firstWay until lastWay)
+      .map(i => Mux(way_hit(i), way_load_next_word(i), B(0, 32 bits))))
+    group_load_res(g).addAttribute("keep", "true")
+    group_load_next_res(g).addAttribute("keep", "true")
+  }
+  cache_hit := group_hit.asBits.orR &&
+      !(lookup_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
   lookup_demand_hit := request_from_line_buffer || cache_hit
   // when cache inst op mode2 no hit, main state machine will still go a round. implement easy.
 
@@ -448,7 +475,7 @@ case class ICache() extends Component {
       ((main_state === main_idle) || lookup_retires ||
        ((main_state === main_lookup) && !lookup_valid))
   pending_accept := accepting_request && !direct_accept
-  replay_pending := main_state_is_idle && pending_valid &&
+  replay_fire := main_state_is_idle && pending_valid &&
       pending_translation_valid && !io.input.buffer_flush
 
   // SRAM reads are speculative, so an invalid live address is harmless. Keep
@@ -471,10 +498,8 @@ case class ICache() extends Component {
     way_load_next_word(i) := way_data(i).subdivideIn(32 bits)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))
   }
 
-  load_res := Tools.balancedBitsOr((0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits))))
-  load_next_res := Tools.balancedBitsOr((0 until CacheConfig.Ways)
-    .map(i => Mux(way_hit(i), way_load_next_word(i), B(0, 32 bits))))
+  load_res := Tools.balancedBitsOr((0 until RamFanoutGroups).map(g => group_load_res(g)))
+  load_next_res := Tools.balancedBitsOr((0 until RamFanoutGroups).map(g => group_load_next_res(g)))
   cross_line_valid := !request_page_last_line && request_follow_hit
   cross_line_data := request_follow_data.subdivideIn(32 bits)(0)
 
@@ -665,8 +690,12 @@ case class ICache() extends Component {
   for (g <- 0 until RamFanoutGroups) {
     // CACOP uses the registered request_buffer_index in main_cacop_wait.
     array_read_new_request(g) := array_read_probe
+    // Array reads are speculative. Keep flush out of this replicated selector;
+    // replay_fire remains the flush-qualified state transition.
+    array_replay_select(g) := main_state_is_idle && pending_valid &&
+      pending_translation_valid
     array_read_addr(g) := Mux(array_read_new_request(g), io.input.index,
-      Mux(replay_pending, pending_index, request_buffer_index))
+      Mux(array_replay_select(g), pending_index, request_buffer_index))
     array_bank_ena(g) := (!(request_buffer_uncache_en || cacop_op_mode0)) ||
                          (main_state === main_idle) || (main_state === main_lookup)
     array_tagv_ena(g) := (!request_buffer_uncache_en) || (main_state === main_idle) ||
@@ -674,6 +703,8 @@ case class ICache() extends Component {
 
     array_read_new_request(g).addAttribute("keep", "true")
     array_read_new_request(g).addAttribute("max_fanout", "32")
+    array_replay_select(g).addAttribute("keep", "true")
+    array_replay_select(g).addAttribute("max_fanout", "16")
     array_read_addr(g).addAttribute("keep", "true")
     array_read_addr(g).addAttribute("max_fanout", "16")
     array_bank_ena(g).addAttribute("keep", "true")

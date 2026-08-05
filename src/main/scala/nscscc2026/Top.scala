@@ -556,7 +556,7 @@ case class Top() extends Component {
                                                wb_stage.io.output.refetch_flush ||
                                                wb_stage.io.output.icacop_flush ||
                                                wb_stage.io.output.idle_flush ||
-                                               if_stage.io.output.frontend_flush
+                                               if_stage.io.output.icache_repair_flush
 
     }
 

@@ -433,43 +433,55 @@ case class ExeStage() extends Component {
 
   val preld_hint = exe_dest
   val preld_inst = exe_preld && ((preld_hint === B(0, 5 bits)) || (preld_hint === B(8, 5 bits)))
-  // Blocking preld: issue the dcache request once, then hold the preld in EXE
-  // until both caches drain back to idle. Waiting for the in-flight instruction
-  // refill prevents its tail latency from leaking into the following sequence.
-  val preld_fill_wait = Reg(Bool()) init False
+  val cache_ctrl_inst = icacop_inst || dcacop_inst || preld_inst
+  val cache_ctrl_pending = Reg(Bool()) init False
+  val cache_ctrl_issued  = Reg(Bool()) init False
   val preld_en = Bool()
-  val preld_release = preld_fill_wait && io.input.dcache_empty && io.input.icache_unbusy
-  when(exe_flush_sign || io.input.mem_flush) {
-    preld_fill_wait := False
-  } elsewhen (preld_en && io.input.data_addr_ok) {
-    preld_fill_wait := True
-  } elsewhen (preld_release && io.input.exe_to_mem_ready) {
-    preld_fill_wait := False
-  }
-
   val tlbsrch_stall = exe_tlbsrch && io.input.mem_wr_tlbehi
 
   val lane1_excp = exe_slot1_valid && !slot1_cancel && lane1_excp_ale
   val group_excp = excp || lane1_excp
-  val exe_payload_ready = (!div_wait && (!preld_inst || preld_release) && !tlbsrch_stall) || group_excp
+  // Cache-control requests are armed only after older work has left MEM1, then
+  // accepted independently of the EXE/MEM transfer. PRELD additionally waits
+  // for its refill to drain before it can leave EXE.
+  val preld_release = preld_inst && cache_ctrl_issued &&
+      io.input.dcache_empty && io.input.icache_unbusy
+  val cache_ctrl_payload_ready = Mux(preld_inst, preld_release, cache_ctrl_issued)
+  val exe_payload_ready = (!div_wait && (!cache_ctrl_inst || cache_ctrl_payload_ready) && !tlbsrch_stall) || group_excp
   val exe_to_mem_valid = exe_valid && exe_payload_ready
-  val exe_to_mem_resource_ready = group_excp || Mux(access_mem || dcacop_inst,
-    io.input.data_addr_ok, Mux(icacop_inst, io.input.icache_unbusy, True))
+  val exe_to_mem_resource_ready = group_excp || Mux(access_mem, io.input.data_addr_ok, True)
   val exe_to_mem_fire = exe_to_mem_valid && io.input.exe_to_mem_ready
   val id_to_exe_ready = !exe_valid || exe_to_mem_fire
   exe_advance := exe_to_mem_fire
 
   val exe_request_valid = exe_to_mem_valid && io.input.exe_to_mem_capacity_ready &&
       !exe_flush_sign && !io.input.mem_flush
-  val preld_request_valid = preld_inst && io.input.exe_to_mem_capacity_ready &&
-      !preld_fill_wait && !exe_flush_sign && !io.input.mem_flush
-  dcache_req_or_inst_en := slot0_active && !slot0_excp &&
-      (((access_mem || dcacop_inst) && exe_request_valid) || preld_request_valid)
-  icacop_op_en := icacop_inst && !slot0_excp && exe_request_valid
-  dcacop_op_en := dcacop_inst && !slot0_excp && exe_request_valid
-  preld_en := preld_request_valid
+  dcache_req_or_inst_en := slot0_active && !slot0_excp && access_mem && exe_request_valid
+
+  val cache_ctrl_request_valid = cache_ctrl_pending && !exe_flush_sign && !io.input.mem_flush
+  icacop_op_en := cache_ctrl_request_valid && icacop_inst
+  dcacop_op_en := cache_ctrl_request_valid && dcacop_inst
+  preld_en := cache_ctrl_request_valid && preld_inst
   val dcache_request_fire = (exe_slot0.io.output.data_valid || dcacop_op_en || preld_en) && io.input.data_addr_ok
   val icacop_request_fire = icacop_op_en && io.input.icache_unbusy
+  val cache_ctrl_request_fire = icacop_request_fire ||
+      ((dcacop_op_en || preld_en) && io.input.data_addr_ok)
+  val cache_ctrl_arm = exe_valid && cache_ctrl_inst && !group_excp &&
+      !cache_ctrl_pending && !cache_ctrl_issued && io.input.exe_to_mem_capacity_ready &&
+      !exe_flush_sign && !io.input.mem_flush
+
+  when(exe_flush_sign || io.input.mem_flush || exe_to_mem_fire) {
+    cache_ctrl_pending := False
+    cache_ctrl_issued := False
+  } otherwise {
+    when(cache_ctrl_arm) {
+      cache_ctrl_pending := True
+    }
+    when(cache_ctrl_request_fire) {
+      cache_ctrl_pending := False
+      cache_ctrl_issued := True
+    }
+  }
 
   when(!exe_flush_sign && exe_to_mem_fire) {
     div_issued := False
@@ -515,7 +527,7 @@ case class ExeStage() extends Component {
   io.output.mem_error_va        := error_va
   io.output.mem_idle            := exe_idle
   io.output.mem_cacop           := exe_cacop
-  io.output.mem_icacop_op_en    := icacop_op_en
+  io.output.mem_icacop_op_en    := icacop_inst && cache_ctrl_issued
   io.output.mem_mem_sign_exted  := exe_mem_sign_exted
   io.output.mem_invtlb_vpn      := exe_invtlb_vpn
   io.output.mem_invtlb_asid     := exe_invtlb_asid
