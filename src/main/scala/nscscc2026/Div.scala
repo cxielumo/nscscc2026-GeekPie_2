@@ -38,12 +38,20 @@ case class Div() extends Component {
   val quotientNeg = Reg(Bool()) init False
   val remainderNeg = Reg(Bool()) init False
   val finishPending = Reg(Bool()) init False
+  // Stage a divide request before the absolute-value and zero-divisor logic.
+  // This keeps EXE cancellation off the long divider input cone.
+  val startPending = Reg(Bool()) init False
+  val pendingX = Reg(Bits(32 bits)) init 0
+  val pendingY = Reg(Bits(32 bits)) init 0
+  val pendingDivSigned = Reg(Bool()) init False
 
-  val xNeg = io.input.div_signed && io.input.x(31)
-  val yNeg = io.input.div_signed && io.input.y(31)
-  val xAbs = Mux(xNeg, neg32(io.input.x), io.input.x).asUInt
-  val yAbs = Mux(yNeg, neg32(io.input.y), io.input.y).asUInt
-  val yIsZero = yAbs === 0
+  val xNeg = pendingDivSigned && pendingX(31)
+  val yNeg = pendingDivSigned && pendingY(31)
+  val xAbs = Mux(xNeg, neg32(pendingX), pendingX).asUInt
+  val yAbs = Mux(yNeg, neg32(pendingY), pendingY).asUInt
+  // Zero is invariant under absolute value; compare the staged raw operand so
+  // the zero-divisor path does not depend on the yAbs carry chain.
+  val yIsZero = pendingY === 0
 
   val trial = (remainder(31 downto 0).asBits ## dividend(31 downto 30)).asUInt
   val divisor1 = divisor
@@ -77,7 +85,9 @@ case class Div() extends Component {
     busy := False
     complete := False
     finishPending := False
-  } elsewhen(io.input.div && !busy) {
+    startPending := False
+  } elsewhen(startPending) {
+    startPending := False
     when(yIsZero) {
       val zeroQuotientAbs = B(0xffffffffL, 32 bits)
       val zeroRemainderAbs = xAbs.asBits
@@ -96,6 +106,12 @@ case class Div() extends Component {
       remainderNeg := xNeg
       finishPending := False
     }
+  } elsewhen(io.input.div && !busy) {
+    pendingX := io.input.x
+    pendingY := io.input.y
+    pendingDivSigned := io.input.div_signed
+    startPending := True
+    busy := True
   } elsewhen(busy) {
     when(finishPending) {
       complete := True

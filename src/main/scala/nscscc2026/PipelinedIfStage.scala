@@ -151,11 +151,15 @@ case class PipelinedIfStage() extends Component {
   // final bank of the line. Cross-line fetch remains a conservative +4.
   val resultFetchTwo = predictionValid &&
     !predictionBasePc(3 downto 2).andR && !resultTranslationUncache
-  val predictedFallThrough = Mux(resultFetchTwo, U(8, 32 bits), U(4, 32 bits))
+  val fallThroughPc4 = (predictionBasePc.asUInt + U(4, 32 bits)).asBits
+  val fallThroughPc8 = (predictionBasePc.asUInt + U(8, 32 bits)).asBits
+  fallThroughPc4.addAttribute("keep", "true")
+  fallThroughPc8.addAttribute("keep", "true")
+  val predictedFallThroughPc = Mux(resultFetchTwo, fallThroughPc8, fallThroughPc4)
   val predictedPc = Mux(io.input.btb_en && io.input.btb_taken,
     io.input.btb_ret_pc,
     Mux(resultFetchTwo && io.input.btb1_en && io.input.btb1_taken,
-      io.input.btb1_ret_pc, (predictionBasePc.asUInt + predictedFallThrough).asBits))
+      io.input.btb1_ret_pc, predictedFallThroughPc))
   val candidateFromStored = storedCandidateValid
   val candidateValid = storedCandidateValid || predictionValid
   val candidatePc = Mux(candidateFromStored, storedCandidatePc, predictedPc)
@@ -169,7 +173,9 @@ case class PipelinedIfStage() extends Component {
     (io.input.csr_dmw1(3) && io.input.csr_plv === B(3, 2 bits))) &&
     (candidatePc(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pagingMode
   val candidateAddrTrans = pagingMode && !candidateDmw0 && !candidateDmw1
-  val candidateAdef = candidatePc(1 downto 0).orR
+  // Predicted targets and fall-through PCs are aligned by construction. Only
+  // a stored candidate can originate from an unchecked architectural redirect.
+  val candidateAdef = candidateFromStored && storedCandidatePc(1 downto 0).orR
 
   val tlbLookupValid = predictionValid && resultAddrTrans && io.input.inst_tlb_valid
   val tlbExcpTlbr = tlbLookupValid && !io.input.inst_tlb_found

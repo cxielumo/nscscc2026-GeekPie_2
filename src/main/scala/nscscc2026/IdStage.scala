@@ -739,6 +739,7 @@ case class IdStage() extends Component {
                      inst_ll_w |
                      inst_sc_w |
                      inst_csrxchg |
+                     inst_cpucfg |
                      inst_valid_cacop |
                      inst_invtlb
 
@@ -841,25 +842,48 @@ case class IdStage() extends Component {
                          inst_jirl
 
   // Forwarding result: {stall, value}.
+  val rf1_exe_hit = (rf_raddr1 === exe_forward_reg) && exe_forward_enable && inst_need_rj
+  val rf1_exe1_hit = (rf_raddr1 === exe1_forward_reg) && exe1_forward_enable && inst_need_rj
+  val rf1_exe2_hit = (rf_raddr1 === exe2_forward_reg) && exe2_forward_enable && inst_need_rj
+  val rf1_mem_hit = (rf_raddr1 === mem_forward_reg) && mem_forward_enable && inst_need_rj
+  val rf1_mem1_hit = (rf_raddr1 === mem1_forward_reg) && mem1_forward_enable && inst_need_rj
+  val rf1_mem2_hit = (rf_raddr1 === mem2_forward_reg) && mem2_forward_enable && inst_need_rj
+  val rf1_mem2_slot1_hit = (rf_raddr1 === mem2_slot1_forward_reg) &&
+    mem2_slot1_forward_enable && inst_need_rj
+
   val rf1_forward_cat =
-    Mux((rf_raddr1 === exe_forward_reg) && exe_forward_enable && inst_need_rj,
+    Mux(rf1_exe_hit,
         exe_dep_need_stall ## exe_forward_data,
-    Mux((rf_raddr1 === exe1_forward_reg) && exe1_forward_enable && inst_need_rj,
+    Mux(rf1_exe1_hit,
         exe1_dep_need_stall ## exe1_forward_data,
-    Mux((rf_raddr1 === exe2_forward_reg) && exe2_forward_enable && inst_need_rj,
+    Mux(rf1_exe2_hit,
         exe2_dep_need_stall ## exe2_forward_data,
-    Mux((rf_raddr1 === mem_forward_reg) && mem_forward_enable && inst_need_rj,
+    Mux(rf1_mem_hit,
         mem_dep_need_stall ## mem_forward_data,
-    Mux((rf_raddr1 === mem1_forward_reg) && mem1_forward_enable && inst_need_rj,
+    Mux(rf1_mem1_hit,
         mem1_dep_need_stall ## mem1_forward_data,
-    Mux((rf_raddr1 === mem2_forward_reg) && mem2_forward_enable && inst_need_rj,
+    Mux(rf1_mem2_hit,
         mem2_dep_need_stall ## mem2_forward_data,
-    Mux((rf_raddr1 === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && inst_need_rj,
+    Mux(rf1_mem2_slot1_hit,
         mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
         False ## rf_rdata1))))
     )))
   val rf1_forward_stall = rf1_forward_cat(32)
   val rj_value          = rf1_forward_cat(31 downto 0)
+
+  // Do not put live MEM1 forwarding data on the CPUCFG address cone. If MEM1 is
+  // the newest producer, hold ID for one cycle and consume its registered MEM2
+  // forwarding result on the following cycle.
+  val cpucfg_mem_forward_hazard = inst_cpucfg &&
+    !rf1_exe_hit && !rf1_exe1_hit && !rf1_exe2_hit &&
+    (rf1_mem_hit || rf1_mem1_hit)
+  val cpucfg_rj_value =
+    Mux(rf1_exe_hit, exe_forward_data,
+    Mux(rf1_exe1_hit, exe1_forward_data,
+    Mux(rf1_exe2_hit, exe2_forward_data,
+    Mux(rf1_mem2_hit, mem2_forward_data,
+    Mux(rf1_mem2_slot1_hit, mem2_slot1_forward_data,
+        rf_rdata1)))))
 
   val rf2_forward_cat =
     Mux((rf_raddr2 === exe_forward_reg) && exe_forward_enable && inst_need_rkd,
@@ -944,9 +968,8 @@ case class IdStage() extends Component {
     selectedSyscall ## fetchExcpNum ## io.input.has_int
 
   io.output.rd_csr_addr := csr_idx
-  // Csr compares against unbiased CPUCFG indices, avoiding an adder on the
-  // forwarded load -> CPUCFG read path.
-  io.output.cpucfg_addr := rj_value(13 downto 0)
+  // Csr compares against unbiased CPUCFG indices, avoiding an address adder.
+  io.output.cpucfg_addr := cpucfg_rj_value(13 downto 0)
 
   // when cache operate icache, will refetch inst after this inst.
   val refetch = (inst_tlbwr || inst_tlbfill || inst_tlbrd || inst_invtlb || inst_ibar) && id_valid // this inst will change addr trans
@@ -1154,6 +1177,7 @@ case class IdStage() extends Component {
                            !mem_then_branch
 
   val id_payload_ready = !(rf2_forward_stall || rf1_forward_stall ||
+                       cpucfg_mem_forward_hazard ||
                        slot2_ds0_div_busy_stall || slot2_ds0_waw_stall ||
                        tlb_inst_stall || ibar_stall || dbar_stall) || excp
   val id_to_exe_valid = id_valid && id_payload_ready && !io.input.br_flush

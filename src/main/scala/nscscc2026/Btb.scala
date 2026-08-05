@@ -128,6 +128,37 @@ case class Btb() extends Component {
   val fetch_pc1_r = Reg(Bits(32 bits))
   val fetch_en_r  = Reg(Bool()) init False
 
+  // Predictor training is intentionally one cycle behind branch resolution.
+  // This keeps the EXE result cone away from every distributed-RAM write port
+  // while retaining one update per cycle throughput.
+  val update_valid        = Reg(Bool()) init False
+  val update_pc           = Reg(Bits(32 bits)) init 0
+  val update_index        = Reg(Bits(CpuDefs.BTB_INDEX_WD bits)) init 0
+  val update_pop_ras      = Reg(Bool()) init False
+  val update_push_ras     = Reg(Bool()) init False
+  val update_add_entry    = Reg(Bool()) init False
+  val update_delete_entry = Reg(Bool()) init False
+  val update_pre_error    = Reg(Bool()) init False
+  val update_pre_right    = Reg(Bool()) init False
+  val update_target_error = Reg(Bool()) init False
+  val update_right_orien  = Reg(Bool()) init False
+  val update_right_target = Reg(Bits(32 bits)) init 0
+
+  update_valid := io.input.operate_en
+  when(io.input.operate_en) {
+    update_pc           := io.input.operate_pc
+    update_index        := io.input.operate_index
+    update_pop_ras      := io.input.pop_ras
+    update_push_ras     := io.input.push_ras
+    update_add_entry    := io.input.add_entry
+    update_delete_entry := io.input.delete_entry
+    update_pre_error    := io.input.pre_error
+    update_pre_right    := io.input.pre_right
+    update_target_error := io.input.target_error
+    update_right_orien  := io.input.right_orien
+    update_right_target := io.input.right_target
+  }
+
   // The PCs still feed TAGE and RAS lookup logic in addition to the target BTB.
   fetch_pc_r.addAttribute("max_fanout", "16")
   fetch_pc1_r.addAttribute("max_fanout", "16")
@@ -221,17 +252,17 @@ case class Btb() extends Component {
   ras_add_entry_index          := Mux(ras_all_entry_valid, fcsr(3 downto 0), ras_select_one_invalid_entry)
   ras_all_entry_valid          := ras_valid.andR
   ras_select_one_invalid_entry := Tools.firstOneIndex(~ras_valid)
-  bht_update_en                := io.input.add_entry || io.input.target_error || io.input.pre_error || io.input.pre_right
+  bht_update_en                := update_add_entry || update_target_error || update_pre_error || update_pre_right
 
-  val operate_base_index = io.input.operate_pc(8 downto 2)
+  val operate_base_index = update_pc(8 downto 2)
   val operate_tage_index = Vec(Bits(TAGE_INDEX_BITS bits), TAGE_LEVELS)
   val operate_tage_tag = Vec(Bits(TAGE_TAG_BITS bits), TAGE_LEVELS)
   val operate_tage_entry = Vec(Bits(TAGE_ENTRY_BITS bits), TAGE_LEVELS)
   val operate_tage_hit = Bits(TAGE_LEVELS bits)
   val operate_tage_taken = Bits(TAGE_LEVELS bits)
   for (level <- 0 until TAGE_LEVELS) {
-    operate_tage_index(level) := tageIndex(io.input.operate_pc, level)
-    operate_tage_tag(level) := tageTagHash(io.input.operate_pc, level)
+    operate_tage_index(level) := tageIndex(update_pc, level)
+    operate_tage_tag(level) := tageTagHash(update_pc, level)
     operate_tage_entry(level) := tage_operate_tables(level).readAsync(operate_tage_index(level).asUInt)
     operate_tage_hit(level) := !tageInitActive && operate_tage_entry(level)(TAGE_VALID_BIT) &&
       (operate_tage_entry(level)(TAGE_TAG_HIGH downto TAGE_TAG_LOW) === operate_tage_tag(level))
@@ -250,7 +281,7 @@ case class Btb() extends Component {
         Mux(operate_tage_hit(0), operate_tage_taken(0), base_counter(operate_base_index.asUInt)(1)))))
 
   val tage_allocate_need = !tageInitActive && bht_update_en &&
-    (!operate_provider_hit || io.input.pre_error)
+    (!operate_provider_hit || update_pre_error)
   val tage_allocate_ok = Bits(TAGE_LEVELS bits)
   for (level <- 0 until TAGE_LEVELS) {
     val longerThanProvider = !operate_provider_hit || (U(level, 2 bits) > operate_provider_level.asUInt)
@@ -273,23 +304,23 @@ case class Btb() extends Component {
     }
   }
 
-  val tage_write_enable = !tageInitActive && io.input.operate_en &&
-    !io.input.pop_ras && bht_update_en
+  val tage_write_enable = !tageInitActive && update_valid &&
+    !update_pop_ras && bht_update_en
   for (level <- 0 until TAGE_LEVELS) {
     val providerSelected = operate_provider_hit &&
       (operate_provider_level.asUInt === U(level, 2 bits))
     val writeEnable = tage_write_enable && (providerSelected || tage_allocate_select(level))
     val providerCounter = satUpdate(
       operate_tage_entry(level)(TAGE_CTR_HIGH downto TAGE_CTR_LOW),
-      io.input.right_orien
+      update_right_orien
     )
-    val providerUseful = Mux(operate_provider_taken === io.input.right_orien,
+    val providerUseful = Mux(operate_provider_taken === update_right_orien,
       satInc(operate_tage_entry(level)(TAGE_USEFUL_HIGH downto 0)),
       satDec(operate_tage_entry(level)(TAGE_USEFUL_HIGH downto 0)))
     val providerEntry = operate_tage_entry(level)(TAGE_VALID_BIT downto TAGE_TAG_LOW) ##
       providerCounter ## providerUseful
     val allocatedEntry = B"1'b1" ## operate_tage_tag(level) ##
-      Mux(io.input.right_orien, B"3'b100", B"3'b011") ## B"2'b00"
+      Mux(update_right_orien, B"3'b100", B"3'b011") ## B"2'b00"
     val writeData = Mux(tage_allocate_select(level), allocatedEntry, providerEntry)
 
     val tableWriteAddress = Mux(tageInitActive, tageInitAddress,
@@ -304,16 +335,16 @@ case class Btb() extends Component {
 
   // Existing entries carry their way through the pipeline. Allocations prefer
   // an invalid way, then use the per-set pseudo-LRU victim bit.
-  val operateTargetIndex = io.input.operate_pc(2) ##
-    io.input.operate_pc(TARGET_BTB_TAG_LOW - 1 downto 3)
-  val targetUpdateIndex = Mux(io.input.add_entry, operateTargetIndex,
-    io.input.operate_index(TARGET_BTB_PHYS_INDEX_BITS - 1 downto 0))
+  val operateTargetIndex = update_pc(2) ##
+    update_pc(TARGET_BTB_TAG_LOW - 1 downto 3)
+  val targetUpdateIndex = Mux(update_add_entry, operateTargetIndex,
+    update_index(TARGET_BTB_PHYS_INDEX_BITS - 1 downto 0))
   val targetUpdateBank = targetUpdateIndex(TARGET_BTB_PHYS_INDEX_BITS - 1)
   val targetUpdateSet = targetUpdateIndex(TARGET_BTB_SET_BITS - 1 downto 0).asUInt
-  val targetUpdatePayload = io.input.operate_pc(31 downto TARGET_BTB_TAG_LOW) ##
-    io.input.right_target(31 downto 2)
-  val targetPayloadWrite = io.input.operate_en && !io.input.pop_ras &&
-    (io.input.add_entry || io.input.target_error)
+  val targetUpdatePayload = update_pc(31 downto TARGET_BTB_TAG_LOW) ##
+    update_right_target(31 downto 2)
+  val targetPayloadWrite = update_valid && !update_pop_ras &&
+    (update_add_entry || update_target_error)
 
   for (bank <- 0 until TARGET_BTB_BANKS) {
     val bankSelected = targetUpdateBank === (if (bank == 0) False else True)
@@ -321,49 +352,49 @@ case class Btb() extends Component {
     val way1Invalid = !target_btb_valid(bank)(1)(targetUpdateSet)
     val allocateWay = Mux(way0Invalid, False,
       Mux(way1Invalid, True, target_btb_replace(bank)(targetUpdateSet)))
-    val updateWay = Mux(io.input.add_entry, allocateWay,
-      io.input.operate_index(CpuDefs.BTB_INDEX_WD - 1))
+    val updateWay = Mux(update_add_entry, allocateWay,
+      update_index(CpuDefs.BTB_INDEX_WD - 1))
 
     for (way <- 0 until TARGET_BTB_WAYS) {
       val waySelected = updateWay === (if (way == 0) False else True)
       target_btb(bank)(way).write(targetUpdateSet, targetUpdatePayload,
         targetPayloadWrite && bankSelected && waySelected)
 
-      when(io.input.operate_en && !io.input.pop_ras && bankSelected && waySelected) {
-        when(io.input.delete_entry) {
+      when(update_valid && !update_pop_ras && bankSelected && waySelected) {
+        when(update_delete_entry) {
           target_btb_valid(bank)(way)(targetUpdateSet) := False
-        } elsewhen(io.input.add_entry || io.input.target_error) {
+        } elsewhen(update_add_entry || update_target_error) {
           target_btb_valid(bank)(way)(targetUpdateSet) := True
         }
       }
     }
 
-    when(io.input.operate_en && !io.input.pop_ras && bankSelected &&
-        (io.input.add_entry || io.input.target_error || io.input.pre_error || io.input.pre_right)) {
+    when(update_valid && !update_pop_ras && bankSelected &&
+        (update_add_entry || update_target_error || update_pre_error || update_pre_right)) {
       target_btb_replace(bank)(targetUpdateSet) := !updateWay
     }
   }
 
   // --- direction predictor / RAS update ---
-  when(io.input.operate_en && !io.input.pop_ras) {
+  when(update_valid && !update_pop_ras) {
     when(bht_update_en) {
       base_counter(operate_base_index.asUInt) :=
-        satUpdate(base_counter(operate_base_index.asUInt), io.input.right_orien)
+        satUpdate(base_counter(operate_base_index.asUInt), update_right_orien)
 
       for (level <- 0 until TAGE_LEVELS) {
         tageIndexHistory(level) := advanceFoldedHistory(
-          tageIndexHistory(level), TageHistoryLengths(level), io.input.right_orien)
+          tageIndexHistory(level), TageHistoryLengths(level), update_right_orien)
         tageTagHistory0(level) := advanceFoldedHistory(
-          tageTagHistory0(level), TageHistoryLengths(level), io.input.right_orien)
+          tageTagHistory0(level), TageHistoryLengths(level), update_right_orien)
         tageTagHistory1(level) := advanceFoldedHistory(
-          tageTagHistory1(level), TageHistoryLengths(level), io.input.right_orien)
+          tageTagHistory1(level), TageHistoryLengths(level), update_right_orien)
       }
-      global_history := global_history(TAGE_HISTORY_BITS - 2 downto 0) ## io.input.right_orien.asBits
+      global_history := global_history(TAGE_HISTORY_BITS - 2 downto 0) ## update_right_orien.asBits
     }
-  } elsewhen(io.input.operate_en && io.input.pop_ras) {
-    when(io.input.add_entry) {
+  } elsewhen(update_valid && update_pop_ras) {
+    when(update_add_entry) {
       ras_valid(ras_add_entry_index.asUInt) := True
-      ras_pc(ras_add_entry_index.asUInt)    := io.input.operate_pc(31 downto 2)
+      ras_pc(ras_add_entry_index.asUInt)    := update_pc(31 downto 2)
     }
   }
 
@@ -457,11 +488,11 @@ case class Btb() extends Component {
   ras_empty := ras_ptr.asUInt === 0
 
   // --- RAS stack pointer update ---
-  when(io.input.operate_en) {
-    when(io.input.push_ras && !ras_full) {
-      ras(ras_ptr.asUInt.resize(3 bits)) := (io.input.operate_pc(31 downto 2).asUInt + U(1)).asBits
+  when(update_valid) {
+    when(update_push_ras && !ras_full) {
+      ras(ras_ptr.asUInt.resize(3 bits)) := (update_pc(31 downto 2).asUInt + U(1)).asBits
       ras_ptr := (ras_ptr.asUInt + 1).asBits
-    } elsewhen(io.input.pop_ras && !ras_empty) {
+    } elsewhen(update_pop_ras && !ras_empty) {
       ras_ptr := (ras_ptr.asUInt - 1).asBits
     }
   }

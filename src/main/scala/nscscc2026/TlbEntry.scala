@@ -10,13 +10,16 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   private val bankCount = 4
   require(tlbnum % bankCount == 0, s"TLB entry count $tlbnum must be divisible by $bankCount")
   private val entriesPerBank = tlbnum / bankCount
+  private val vaddrLowWidth = 22 - CacheConfig.TagLsb
+  private val page4KTagVaddrWidth = 12 - CacheConfig.TagLsb
+  require(page4KTagVaddrWidth >= 0, "cache index must not extend above the 4 KiB page offset")
 
   val io = new Bundle {
     val input = new Bundle {
       val fetch = in Bool ()
       val vppn = in Bits (19 bits)
       val odd_page = in Bool ()
-      val vaddr_low = in Bits (12 bits)
+      val vaddr_low = in Bits (vaddrLowWidth bits)
       val asid = in Bits (10 bits)
       val we = in Bool ()
       val w_index = in Bits (indexWidth bits)
@@ -91,7 +94,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   val lookupVppn = Vec(Bits(19 bits), bankCount)
   val lookupOddPage = Vec(Bool(), bankCount)
   val lookupAsid = Vec(Bits(10 bits), bankCount)
-  val lookupVaddrLow = Bits(12 bits)
+  val lookupVaddrLow = Bits(vaddrLowWidth bits)
   val lookupValid = Bool()
 
   if (pipelineOutput) {
@@ -112,7 +115,7 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
     val vppn_r = Vec.fill(bankCount)(Reg(Bits(19 bits)))
     val odd_page_r = Vec.fill(bankCount)(Reg(Bool()))
     val asid_r = Vec.fill(bankCount)(Reg(Bits(10 bits)))
-    val vaddrLow_r = Reg(Bits(12 bits))
+    val vaddrLow_r = Reg(Bits(vaddrLowWidth bits))
     val fetch_r = Reg(Bool()) init False
 
     for (bank <- 0 until bankCount) {
@@ -223,9 +226,14 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   // Select the only page-size predicate needed by address translation directly.
   // This removes a six-bit one-hot select plus equality comparator from the tag path.
   val lookupPage4K = selectBool((0 until tlbnum).map(index => tlb_ps(index) === B(12, 6 bits)))
+  val lookup4KTranslatedTag = if (page4KTagVaddrWidth == 0) {
+    lookupPpn
+  } else {
+    lookupPpn ## lookupVaddrLow(page4KTagVaddrWidth - 1 downto 0)
+  }
   val lookupTranslatedTag = Mux(
     lookupPage4K,
-    lookupPpn ## lookupVaddrLow(1 downto 0),
+    lookup4KTranslatedTag,
     lookupPpn(19 downto 10) ## lookupVaddrLow
   )
   val lookupV = selectBool(selectedV)
@@ -367,9 +375,8 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   }
 }
 
-case class ITLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "itlb_entry", pipelineOutput = true)
+case class ITLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "itlb_entry", pipelineOutput = false)
 
-// Register the translated DTLB result, matching the ITLB pipeline boundary.
-// The request-to-result latency stays at one cycle while the CAM/select tree is
-// removed from the DCache lookup and MEM forwarding timing path.
+// Register the translated DTLB result so the CAM/select tree stays out of the
+// DCache lookup and MEM forwarding timing path.
 case class DTLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "dtlb_entry", pipelineOutput = true)

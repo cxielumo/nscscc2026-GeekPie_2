@@ -3,7 +3,7 @@ package nscscc2026
 import spinal.core.log2Up
 
 object CacheConfig {
-  final val Sets        = 64
+  final val Sets        = 128
   final val Ways        = 8
   final val Banks       = 4
   final val LineBytes   = 16
