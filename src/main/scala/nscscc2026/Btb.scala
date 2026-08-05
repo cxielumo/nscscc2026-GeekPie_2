@@ -2,13 +2,6 @@ package nscscc2026
 
 import spinal.core._
 
-/** Two-wide branch target buffer derived from openLA500 (LoongArch32R).
-  *   - Two 128-set, two-way target banks, selected by PC bit 2
-  *   - 4-level tagged TAGE direction predictor, using 4/16/64/256-bit histories
-  *   - 16-entry jirl CAM (ras_pc)
-  *   - 8-entry return address stack (ras)
-  * Both prediction results are returned one cycle after fetch_en.
-  */
 case class Btb() extends Component {
   setDefinitionName("btb")
   noIoPrefix()

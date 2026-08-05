@@ -18,13 +18,6 @@ case class FetchRequestPayload() extends Bundle {
   val fetchTwo = Bool()
 }
 
-/**
-  * Decoupled pre-IF/IF pipeline.
-  *
-  * The BTB result advances the request PC one cycle after a request is
-  * accepted. Request descriptors remain in order until the registered ICache
-  * response arrives. A response FIFO absorbs downstream stalls.
-  */
 case class PipelinedIfStage() extends Component {
   setDefinitionName("if_stage")
   noIoPrefix()

@@ -2,11 +2,7 @@ package nscscc2026
 
 import spinal.core._
 
-/** 32x32 register file: combinational read, synchronous write.
-  * Reads forward the write data on a read-during-write hit (matching the
-  * Verilog `((raddr==waddr) && we) ? wdata : rf[raddr]`), and register 0
-  * always reads as zero. DIFFTEST_EN port (rf_o) omitted.
-  */
+
 case class RegFile() extends Component {
   setDefinitionName("regfile")
   noIoPrefix()
