@@ -24,6 +24,7 @@ case class DCache() extends Component {
       val preld_en = in Bool ()
       val tlb_excp_cancel_req = in Bool ()
       val sc_cancel_req = in Bool ()
+      val translation_stored = in Bool ()
       val rd_rdy = in Bool ()
       val ret_valid = in Bool ()
       val ret_last = in Bool ()
@@ -292,12 +293,16 @@ case class DCache() extends Component {
     request_buffer_preld         := io.input.preld_en
     request_buffer_size          := io.input.size
     request_buffer_index         := io.input.index
+    request_buffer_tag           := io.input.tag
     request_buffer_offset        := io.input.offset
     request_buffer_wstrb         := io.input.wstrb
     request_buffer_wdata         := io.input.wdata
+    request_buffer_uncache_en    := io.input.uncache_en
     request_buffer_cacop_op_mode := io.input.cacop_op_mode
     request_buffer_dcacop        := io.input.dcacop_op_en
-    request_buffer_translation_stored := False
+    request_buffer_tlb_cancel    := io.input.tlb_excp_cancel_req
+    request_buffer_sc_cancel     := io.input.sc_cancel_req
+    request_buffer_translation_stored := io.input.translation_stored
   }
 
   when(replay_pending) {
@@ -323,13 +328,17 @@ case class DCache() extends Component {
     pending_preld             := io.input.preld_en
     pending_size              := io.input.size
     pending_index             := io.input.index
+    pending_tag               := io.input.tag
     pending_offset            := io.input.offset
     pending_wstrb             := io.input.wstrb
     pending_wdata             := io.input.wdata
+    pending_uncache_en        := io.input.uncache_en
     pending_dcacop            := io.input.dcacop_op_en
     pending_cacop_op_mode     := io.input.cacop_op_mode
-    pending_translation_wait  := True
-    pending_translation_valid := False
+    pending_tlb_cancel        := io.input.tlb_excp_cancel_req
+    pending_sc_cancel         := io.input.sc_cancel_req
+    pending_translation_wait  := !io.input.translation_stored
+    pending_translation_valid := io.input.translation_stored
   }.elsewhen(replay_pending) {
     pending_valid             := False
     pending_translation_wait  := False

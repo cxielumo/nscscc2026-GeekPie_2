@@ -97,7 +97,10 @@ case class Top() extends Component {
     val addr_trans   = new MMU(CpuDefs.TLBNUM)
     val icache       = ICache()
     val dcache       = DCache()
+    val dcache_request_queue = DCacheRequestQueue()
     val btb          = Btb()
+
+    val dcacheSystemEmpty = dcache.io.output.dcache_empty && dcache_request_queue.io.output.empty
 
     // EXE/MEM is a valid-ready channel with an atomic Cache side request.
     // MEM uses capacity to drain its current payload independently, then
@@ -202,7 +205,7 @@ case class Top() extends Component {
       id_stage.io.input.mem_to_id_valid       := mem_stage.io.output.mem_to_id_valid
       id_stage.io.input.wb_to_id_valid       := wb_stage.io.output.wb_to_id_valid
       id_stage.io.input.write_buffer_empty   := axi_bridge.io.output.write_buffer_empty
-      id_stage.io.input.dcache_empty         := dcache.io.output.dcache_empty
+      id_stage.io.input.dcache_empty         := dcacheSystemEmpty
       id_stage.io.input.infor_flag           := io.input.infor_flag
       id_stage.io.input.reg_num              := io.input.reg_num
       id_stage.io.input.wb_to_rf_bus         := wb_stage.io.output.wb_to_rf_bus
@@ -294,8 +297,8 @@ case class Top() extends Component {
       exe_stage.io.input.icacop_flush   := wb_stage.io.output.icacop_flush
       exe_stage.io.input.idle_flush     := wb_stage.io.output.idle_flush
       exe_stage.io.input.icache_unbusy  := icache.io.output.icache_unbusy
-      exe_stage.io.input.dcache_empty   := dcache.io.output.dcache_empty
-      exe_stage.io.input.data_addr_ok   := dcache.io.output.addr_ok
+      exe_stage.io.input.dcache_empty   := dcacheSystemEmpty
+      exe_stage.io.input.data_addr_ok   := dcache_request_queue.io.output.enqueueReady
       exe_stage.io.input.csr_vppn       := u_csr.io.output.vppn_out
       exe_stage.io.input.mem_wr_tlbehi   := mem_stage.io.output.mem_wr_tlbehi
       exe_stage.io.input.mem_flush       := mem_stage.io.output.mem_flush
@@ -562,21 +565,45 @@ case class Top() extends Component {
 
     // -------------------------------------------------------------- dcache
     val dcacheConnect = new Area {
-      dcache.io.input.valid               := exe_stage.io.output.data_valid
-      dcache.io.input.op                  := exe_stage.io.output.data_op
-      dcache.io.input.size                := exe_stage.io.output.data_size
-      dcache.io.input.index               := addr_trans.io.output.data_index
-      dcache.io.input.tag                 := addr_trans.io.output.data_tag
-      dcache.io.input.offset              := addr_trans.io.output.data_offset
-      dcache.io.input.vaddr               := exe_stage.io.output.data_addr
-      dcache.io.input.wstrb               := exe_stage.io.output.data_wstrb
-      dcache.io.input.wdata               := exe_stage.io.output.data_wdata
-      dcache.io.input.uncache_en          := mem_stage.io.output.data_uncache_en
-      dcache.io.input.dcacop_op_en        := exe_stage.io.output.dcacop_op_en
-      dcache.io.input.cacop_op_mode       := exe_stage.io.output.cacop_op_mode
-      dcache.io.input.preld_en            := exe_stage.io.output.preld_en
-      dcache.io.input.tlb_excp_cancel_req := mem_stage.io.output.tlb_excp_cancel_req
-      dcache.io.input.sc_cancel_req       := mem_stage.io.output.sc_cancel_req
+      dcache_request_queue.io.input.valid := exe_stage.io.output.data_valid ||
+                                             exe_stage.io.output.dcacop_op_en ||
+                                             exe_stage.io.output.preld_en
+      dcache_request_queue.io.input.op := exe_stage.io.output.data_op
+      dcache_request_queue.io.input.size := exe_stage.io.output.data_size
+      dcache_request_queue.io.input.index := addr_trans.io.output.data_index
+      dcache_request_queue.io.input.offset := addr_trans.io.output.data_offset
+      dcache_request_queue.io.input.vaddr := exe_stage.io.output.data_addr
+      dcache_request_queue.io.input.wstrb := exe_stage.io.output.data_wstrb
+      dcache_request_queue.io.input.wdata := exe_stage.io.output.data_wdata
+      dcache_request_queue.io.input.dcacop := exe_stage.io.output.dcacop_op_en
+      dcache_request_queue.io.input.cacopMode := exe_stage.io.output.cacop_op_mode
+      dcache_request_queue.io.input.preld := exe_stage.io.output.preld_en
+      dcache_request_queue.io.input.translationTag := addr_trans.io.output.data_tag
+      dcache_request_queue.io.input.translationUncache := mem_stage.io.output.data_uncache_en
+      dcache_request_queue.io.input.translationTlbCancel := mem_stage.io.output.tlb_excp_cancel_req
+      dcache_request_queue.io.input.translationScCancel := mem_stage.io.output.sc_cancel_req
+      dcache_request_queue.io.input.dequeueReady := dcache.io.output.addr_ok
+
+      dcache.io.input.valid               := dcache_request_queue.io.output.dequeueValid &&
+                                             !dcache_request_queue.io.output.dcacop &&
+                                             !dcache_request_queue.io.output.preld
+      dcache.io.input.op                  := dcache_request_queue.io.output.op
+      dcache.io.input.size                := dcache_request_queue.io.output.size
+      dcache.io.input.index               := dcache_request_queue.io.output.index
+      dcache.io.input.tag                 := dcache_request_queue.io.output.tag
+      dcache.io.input.offset              := dcache_request_queue.io.output.offset
+      dcache.io.input.vaddr               := dcache_request_queue.io.output.vaddr
+      dcache.io.input.wstrb               := dcache_request_queue.io.output.wstrb
+      dcache.io.input.wdata               := dcache_request_queue.io.output.wdata
+      dcache.io.input.uncache_en          := dcache_request_queue.io.output.uncache
+      dcache.io.input.dcacop_op_en        := dcache_request_queue.io.output.dequeueValid &&
+                                             dcache_request_queue.io.output.dcacop
+      dcache.io.input.cacop_op_mode       := dcache_request_queue.io.output.cacopMode
+      dcache.io.input.preld_en            := dcache_request_queue.io.output.dequeueValid &&
+                                             dcache_request_queue.io.output.preld
+      dcache.io.input.tlb_excp_cancel_req := dcache_request_queue.io.output.tlbCancel
+      dcache.io.input.sc_cancel_req       := dcache_request_queue.io.output.scCancel
+      dcache.io.input.translation_stored  := dcache_request_queue.io.output.translationStored
       dcache.io.input.rd_rdy              := axi_bridge.io.output.data_rd_rdy
       dcache.io.input.ret_valid           := axi_bridge.io.output.data_ret_valid
       dcache.io.input.ret_last            := axi_bridge.io.output.data_ret_last
