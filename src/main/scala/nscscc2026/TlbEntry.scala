@@ -2,7 +2,12 @@ package nscscc2026
 
 import spinal.core._
 
-abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boolean) extends Component {
+abstract class TLBEntry(
+    tlbnum: Int,
+    definitionName: String,
+    pipelineOutput: Boolean,
+    pipelineTranslatedTag: Boolean = false
+) extends Component {
   setDefinitionName(definitionName)
   noIoPrefix()
 
@@ -159,6 +164,12 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
       lookupVppn(bank)(18 downto 9) === tlb_vppn(i)(18 downto 9)
     )
     matches(i) := tlb_e(i) && virtualPageMatch && ((lookupAsid(bank) === tlb_asid(i)) || tlb_g(i))
+    if (!pipelineOutput) {
+      // ITLB match terms feed several independent metadata selectors. Bound
+      // that fanout so the MAT selector gets a local copy near the IF stage.
+      matches(i).addAttribute("keep", "true")
+      matches(i).addAttribute("max_fanout", "8")
+    }
   }
 
   val matchIndex = Tools.encode(matches.asBits).asUInt
@@ -280,13 +291,21 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
     io.output.mat := mat_r
     io.output.plv := plv_r
   } else {
+    val translatedTag_r = if (pipelineTranslatedTag) {
+      val r = Reg(Bits(CacheConfig.TagWidth bits)) init 0
+      r := lookupTranslatedTag
+      Some(r)
+    } else {
+      None
+    }
+
     io.output.valid := lookupValid
     io.output.found := lookupFound
     io.output.index := lookupIndex
     io.output.hit := lookupValid && lookupFound
     io.output.ps := lookupPs
     io.output.ppn := lookupPpn
-    io.output.translated_tag := lookupTranslatedTag
+    io.output.translated_tag := translatedTag_r.getOrElse(lookupTranslatedTag)
     io.output.v := lookupV
     io.output.d := lookupD
     io.output.mat := lookupMat
@@ -375,7 +394,11 @@ abstract class TLBEntry(tlbnum: Int, definitionName: String, pipelineOutput: Boo
   }
 }
 
-case class ITLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "itlb_entry", pipelineOutput = false)
+// Keep the one-cycle TLB metadata response, but add a second register only on
+// the translated tag consumed by ICache. This cuts the TLB -> ICache tag path
+// without delaying BTB/exception decisions by another cycle.
+case class ITLBENTRY(tlbnum: Int = 32)
+    extends TLBEntry(tlbnum, "itlb_entry", pipelineOutput = false, pipelineTranslatedTag = true)
 
 // Register the translated DTLB result so the CAM/select tree stays out of the
 // DCache lookup and MEM forwarding timing path.

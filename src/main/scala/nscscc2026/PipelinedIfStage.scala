@@ -138,12 +138,22 @@ case class PipelinedIfStage() extends Component {
     Mux(io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush,
       pipeEntry, branchTarget))
 
-  val resultTranslationUncache = resultDirectUncache ||
-    (predictionValid && resultAddrTrans && io.input.inst_tlb_mat === B(0, 2 bits))
-  // A cacheable request can provide two words unless its first word is the
-  // final bank of the line. Cross-line fetch remains a conservative +4.
+  // A translated MAT=0 result still marks the ICache request as uncached, but
+  // it no longer controls the same-cycle next-PC choice. If that request was
+  // optimistically marked fetchTwo, the existing missing-second-word repair
+  // restarts at PC+4 when the uncached response arrives.
+  val tlbMatUncacheForIcache = io.input.inst_tlb_mat === B(0, 2 bits)
+  val resultTranslationUncacheForIcache = resultDirectUncache ||
+    (predictionValid && resultAddrTrans && tlbMatUncacheForIcache)
+  for (signal <- Seq(tlbMatUncacheForIcache, resultTranslationUncacheForIcache)) {
+    signal.addAttribute("keep", "true")
+    signal.addAttribute("max_fanout", "8")
+  }
+  // Direct/DMW uncache is known when the request is issued and remains a
+  // conservative single-word fetch. TLB cacheability arrives later, so the
+  // frontend speculates two words and repairs only a translated MAT=0 response.
   val resultFetchTwo = predictionValid &&
-    !predictionBasePc(3 downto 2).andR && !resultTranslationUncache
+    !predictionBasePc(3 downto 2).andR && !resultDirectUncache
   val fallThroughPc4 = (predictionBasePc.asUInt + U(4, 32 bits)).asBits
   val fallThroughPc8 = (predictionBasePc.asUInt + U(8, 32 bits)).asBits
   fallThroughPc4.addAttribute("keep", "true")
@@ -407,7 +417,7 @@ case class PipelinedIfStage() extends Component {
   io.output.id1_pc := visibleResponse.id1_pc
 
   io.output.inst_valid := cacheIssueValid
-  io.output.inst_uncache_en := resultTranslationUncache
+  io.output.inst_uncache_en := resultTranslationUncacheForIcache
   io.output.tlb_excp_cancel_req := resultTlbExcp
   io.output.fetch_pc := candidatePcBtb
   io.output.fetch_en := cacheIssue

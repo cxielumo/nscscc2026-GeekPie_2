@@ -29,6 +29,7 @@ case class IdStage() extends Component {
       val exe_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val mem_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val exe_slot1_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
+      val id_to_exe_pending_writes = in Bits (CpuDefs.ID_TO_EXE_PENDING_WRITES_WD bits)
       val mem_slot1_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem2_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem2_slot1_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
@@ -833,6 +834,28 @@ case class IdStage() extends Component {
   val exe2_forward_reg    = io.input.exe_slot2_to_id_forward_bus(36 downto 32)
   val exe2_forward_data   = io.input.exe_slot2_to_id_forward_bus(31 downto 0)
 
+  // Queue entries behind the EXE head have not produced forwarding data yet.
+  // Track both destinations in each queued group and hold only instructions
+  // that actually read one of those registers.
+  val queuedDs0RawHazards = (0 until (CpuDefs.ID_TO_EXE_DEPTH - 1) * 2).map { record =>
+    val base = record * 6
+    val writeValid = io.input.id_to_exe_pending_writes(base + 5)
+    val writeReg = io.input.id_to_exe_pending_writes(base + 4 downto base)
+    writeValid &&
+      ((inst_need_rj && (rf_raddr1 === writeReg)) ||
+       (inst_need_rkd && (rf_raddr2 === writeReg)))
+  }
+  val queuedDs1RawHazards = (0 until (CpuDefs.ID_TO_EXE_DEPTH - 1) * 2).map { record =>
+    val base = record * 6
+    val writeValid = io.input.id_to_exe_pending_writes(base + 5)
+    val writeReg = io.input.id_to_exe_pending_writes(base + 4 downto base)
+    writeValid &&
+      ((id1_need_rj && (id1_rj === writeReg)) ||
+       (id1_need_rkd && (id1_rkd_addr === writeReg)))
+  }
+  val queued_ds0_raw_stall = queuedDs0RawHazards.reduce(_ || _)
+  val queued_ds1_raw_stall = queuedDs1RawHazards.reduce(_ || _)
+
   val br_need_reg_data = inst_beq ||
                          inst_bne ||
                          inst_blt ||
@@ -1172,15 +1195,21 @@ case class IdStage() extends Component {
                            ds0_issueable && ds1_issueable &&
                            !ds0_div_blocked && !ds1_div_blocked &&
                            !rf3_forward_stall && !rf4_forward_stall &&
+                           !queued_ds1_raw_stall &&
                            !slot2_ds1_waw_stall &&
                            assigned_slots_different &&
                            !mem_then_branch
 
   val id_payload_ready = !(rf2_forward_stall || rf1_forward_stall ||
+                       queued_ds0_raw_stall ||
                        cpucfg_mem_forward_hazard ||
                        slot2_ds0_div_busy_stall || slot2_ds0_waw_stall ||
                        tlb_inst_stall || ibar_stall || dbar_stall) || excp
-  val id_to_exe_valid = id_valid && id_payload_ready && !io.input.br_flush
+  // Branch flush is consumed by the ID -> EXE elastic buffer as a kill. Do
+  // not feed it back into valid here: that creates a long EXE -> ID -> EXE
+  // combinational path and the queue drops the younger instruction at the
+  // clock edge instead.
+  val id_to_exe_valid = id_valid && id_payload_ready
   val id_to_exe_fire = id_to_exe_valid && io.input.id_to_exe_ready
   val id_slot1_issue_valid = id_to_exe_valid && dualIssueCandidate
 

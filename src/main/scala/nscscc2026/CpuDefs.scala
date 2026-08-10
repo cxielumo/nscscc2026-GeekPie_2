@@ -12,6 +12,9 @@ object CpuDefs {
   val ISSUE_SLOT1          = 1
   val ISSUE_SLOT2          = 2
   val ISSUE_SLOT3          = 3
+  val ID_TO_EXE_DEPTH      = 2
+  // Non-head queue entries, each with two {write-valid, destination} records.
+  val ID_TO_EXE_PENDING_WRITES_WD = (ID_TO_EXE_DEPTH - 1) * 2 * 6
   val WB_TO_RF_BUS_WD      = 38
   val EXE_TO_ID_FORWARD_BUS = 39
   val MEM_TO_ID_FORWARD_BUS = 39

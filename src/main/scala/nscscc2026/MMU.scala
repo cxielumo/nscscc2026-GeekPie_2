@@ -86,10 +86,23 @@ class MMU(tlbnum: Int = 32) extends Component {
   val tlbReadIndex = Bits(tlbIndexWidth bits)
   val instPaddrBuffer = Reg(Bits(32 bits))
   val instAddrTransBuffer = Reg(Bool())
+  // The ITLB translated tag now has an additional output register. Delay the
+  // direct-address alternative and translation mode by the same cycle so both
+  // tag sources remain aligned at the ICache boundary.
+  val instPaddrResult = Reg(Bits(32 bits)) init 0
+  val instAddrTransResult = Reg(Bool()) init False
   // Keep the direct-address result and translation mode aligned with the
   // registered DTLB response.
   val dataPaddrBuffer = Reg(Bits(32 bits)) init 0
   val dataAddrTransBuffer = Reg(Bool()) init False
+  private val DataTagSelectGroups = 4
+  private val DataTagBitsPerGroup = CacheConfig.TagWidth / DataTagSelectGroups
+  require(CacheConfig.TagWidth % DataTagSelectGroups == 0)
+  val dataAddrTransTagBuffer = Vec.fill(DataTagSelectGroups)(Reg(Bool()) init False)
+  dataAddrTransTagBuffer.foreach { select =>
+    select.addAttribute("keep", "true")
+    select.addAttribute("max_fanout", "8")
+  }
   val instPaddr = Bits(32 bits)
   val pagingMode = Bool()
   val plru = TreePLRU(tlbnum)
@@ -214,19 +227,23 @@ class MMU(tlbnum: Int = 32) extends Component {
     instAddrTransBuffer := io.input.inst_addr_trans_en
   }
 
+  instPaddrResult := instPaddrBuffer
+  instAddrTransResult := instAddrTransBuffer
+
   when(io.input.data_fetch) {
     dataPaddrBuffer := incomingDataPaddr
     dataAddrTransBuffer := io.input.data_addr_trans_en
+    dataAddrTransTagBuffer.foreach(_ := io.input.data_addr_trans_en)
   }
 
-  instPaddr := instPaddrBuffer
+  instPaddr := instPaddrResult
 
   io.output.inst_offset := io.input.inst_vaddr(3 downto 0)
   io.output.inst_index := io.input.inst_vaddr(
     CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth
   )
   io.output.inst_tag := Mux(
-    instAddrTransBuffer,
+    instAddrTransResult,
     itlbEntry.io.output.translated_tag,
     instPaddr(31 downto CacheConfig.TagLsb)
   )
@@ -235,9 +252,17 @@ class MMU(tlbnum: Int = 32) extends Component {
   io.output.data_index := io.input.data_vaddr(
     CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth
   )
-  io.output.data_tag := Mux(
-    dataAddrTransBuffer,
-    dtlbEntry.io.output.translated_tag,
-    dataPaddrBuffer(31 downto CacheConfig.TagLsb)
-  )
+  val translatedDataTag = dtlbEntry.io.output.translated_tag
+  val directDataTag = dataPaddrBuffer(31 downto CacheConfig.TagLsb)
+  val selectedDataTag = Bits(CacheConfig.TagWidth bits)
+  for (g <- 0 until DataTagSelectGroups) {
+    val low = g * DataTagBitsPerGroup
+    val high = low + DataTagBitsPerGroup - 1
+    selectedDataTag(high downto low) := Mux(
+      dataAddrTransTagBuffer(g),
+      translatedDataTag(high downto low),
+      directDataTag(high downto low)
+    )
+  }
+  io.output.data_tag := selectedDataTag
 }

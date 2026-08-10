@@ -161,6 +161,7 @@ case class ExeStage() extends Component {
       val mem_slot1_excp_num = out Bits(10 bits)
       val exe_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val exe_slot1_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
+      val id_to_exe_pending_writes = out Bits(CpuDefs.ID_TO_EXE_PENDING_WRITES_WD bits)
       val exe_slot2_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val exe_slot2_to_rf_bus = out Bits(CpuDefs.WB_TO_RF_BUS_WD bits)
       val exe_slot2_busy = out Bool()
@@ -246,8 +247,10 @@ case class ExeStage() extends Component {
   val exe_rkd_value = id_to_exe_reg.io.output.exe_rkd_value
   val exe_pc = id_to_exe_reg.io.output.exe_pc
   val exe_issue_slot = id_to_exe_reg.io.output.exe_issue_slot
+  val exe_issue_slot_decoded = id_to_exe_reg.io.output.exe_issue_slot_decoded
   val exe_slot1_valid = id_to_exe_reg.io.output.exe_slot1_valid
   val exe_slot1_issue_slot = id_to_exe_reg.io.output.exe_slot1_issue_slot
+  val exe_slot1_issue_slot_decoded = id_to_exe_reg.io.output.exe_slot1_issue_slot_decoded
   val exe_slot1_alu_op = id_to_exe_reg.io.output.exe_slot1_alu_op
   val exe_slot1_src1 = id_to_exe_reg.io.output.exe_slot1_src1
   val exe_slot1_src2 = id_to_exe_reg.io.output.exe_slot1_src2
@@ -278,16 +281,21 @@ case class ExeStage() extends Component {
   // ---------------------------------------------------------- combinational
   val exe_flush_sign = io.input.excp_flush || io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush
 
-  val lane0_slot0 = exe_valid && (exe_issue_slot === B(CpuDefs.ISSUE_SLOT0, CpuDefs.ISSUE_SLOT_WD bits))
-  val lane0_slot1 = exe_valid && (exe_issue_slot === B(CpuDefs.ISSUE_SLOT1, CpuDefs.ISSUE_SLOT_WD bits))
-  val lane0_slot2 = exe_valid && (exe_issue_slot === B(CpuDefs.ISSUE_SLOT2, CpuDefs.ISSUE_SLOT_WD bits))
-  val lane0_slot3 = exe_valid && (exe_issue_slot === B(CpuDefs.ISSUE_SLOT3, CpuDefs.ISSUE_SLOT_WD bits))
-  val lane1_slot1 = exe_valid && exe_slot1_valid && (exe_slot1_issue_slot === B(CpuDefs.ISSUE_SLOT1, CpuDefs.ISSUE_SLOT_WD bits))
-  val lane1_slot2 = exe_valid && exe_slot1_valid && (exe_slot1_issue_slot === B(CpuDefs.ISSUE_SLOT2, CpuDefs.ISSUE_SLOT_WD bits))
-  val lane1_slot3 = exe_valid && exe_slot1_valid && (exe_slot1_issue_slot === B(CpuDefs.ISSUE_SLOT3, CpuDefs.ISSUE_SLOT_WD bits))
-  val lane1_slot0 = exe_valid && exe_slot1_valid && (exe_slot1_issue_slot === B(CpuDefs.ISSUE_SLOT0, CpuDefs.ISSUE_SLOT_WD bits))
+  // The issue slot is decoded before entering the elastic buffer. Besides
+  // removing a comparator from the BRU/flush path, the one-hot bits are local
+  // control signals with much lower fanout than the raw slot bus.
+  val lane0_slot0 = exe_valid && exe_issue_slot_decoded(0)
+  val lane0_slot1 = exe_valid && exe_issue_slot_decoded(1)
+  val lane0_slot2 = exe_valid && exe_issue_slot_decoded(2)
+  val lane0_slot3 = exe_valid && exe_issue_slot_decoded(3)
+  val lane1_slot1 = exe_valid && exe_slot1_issue_slot_decoded(1)
+  val lane1_slot2 = exe_valid && exe_slot1_issue_slot_decoded(2)
+  val lane1_slot3 = exe_valid && exe_slot1_issue_slot_decoded(3)
+  val lane1_slot0 = exe_valid && exe_slot1_issue_slot_decoded(0)
 
-  val slot0_owner_lane1 = lane1_slot0
+  // Slot1 validity is already folded into the registered one-hot value. Keep
+  // it off the shared execution-unit input mux selects.
+  val slot0_owner_lane1 = exe_slot1_issue_slot_decoded(0)
   val exe_slot0 = ExeSlot0()
   exe_slot0.io.input.exe_res_from_csr := Mux(slot0_owner_lane1, False, exe_res_from_csr)
   exe_slot0.io.input.exe_alu_op := Mux(slot0_owner_lane1, exe_slot1_alu_op, exe_alu_op)
@@ -311,7 +319,7 @@ case class ExeStage() extends Component {
   val lane1_excp_ale = lane1_slot0 && exe_slot0.io.output.excp_ale
   val lane0_excp = exe_excp || lane0_excp_ale
 
-  val slot1_owner_lane1 = lane1_slot1
+  val slot1_owner_lane1 = exe_slot1_issue_slot_decoded(1)
   val slot1_alu_op = Mux(slot1_owner_lane1, exe_slot1_alu_op, exe_alu_op)
   val slot1_src1 = Mux(slot1_owner_lane1, exe_slot1_src1,
     Mux(exe_src1_is_pc, exe_pc, exe_rj_value))
@@ -335,7 +343,10 @@ case class ExeStage() extends Component {
   val exe_slot0_mul_enable = lane0_slot1 && (exe_mul_div_op(0) || exe_mul_div_op(1))
   val exe_slot1_mul_enable = lane1_slot1 && (exe_slot1_mul_op(0) || exe_slot1_mul_op(1))
 
-  val slot3_owner_lane1 = lane1_slot3
+  // The owner bit is meaningful only while the queue head is valid. Gating it
+  // here prevents stale slot metadata from toggling the BRU input muxes during
+  // empty EXE cycles without changing any valid instruction's lane selection.
+  val slot3_owner_lane1 = exe_valid && exe_slot1_issue_slot_decoded(3)
   val slot3_bru_op = Mux(slot3_owner_lane1, exe_slot1_bru_op, exe_bru_op)
   val slot3_pc = Mux(slot3_owner_lane1, exe_slot1_pc, exe_pc)
   val slot3_imm = Mux(slot3_owner_lane1, exe_slot1_imm, exe_imm)
@@ -359,14 +370,24 @@ case class ExeStage() extends Component {
   // Resolve once per EXE group; retain a misprediction while backpressure holds the group in EXE.
   val bru_issued = Reg(Bool()) init False
   val bru_flush_pending = Reg(Bool()) init False
-  val bru_flush = exe_slot3.io.output.br_flush || bru_flush_pending
-  val slot1_cancel = (bru_flush && lane0_slot3) || lane0_excp
+  // Only the first resolution cycle invalidates the frontend's younger work.
+  // Keeping bru_flush_pending on this signal would repeatedly delete correct
+  // target-path instructions while the branch waits for MEM capacity.
+  val bru_kill_younger = exe_slot3.io.output.br_flush
+  val slot1_cancel_now = exe_slot3.io.output.br_flush && lane0_slot3
+  val slot1_cancel_held = bru_flush_pending && lane0_slot3
+  val slot1_forward_cancel = slot1_cancel_held || lane0_excp
+  val slot1_cancel = slot1_cancel_now || slot1_forward_cancel
 
   val exe_slot2 = ExeSlot2()
   val exe_slot0_div_enable = lane0_slot2 && (exe_mul_div_op(2) || exe_mul_div_op(3))
   val exe_slot1_div_enable = lane1_slot2 && (exe_slot1_mul_op(2) || exe_slot1_mul_op(3))
-  val exe_slot1_div_req = lane1_slot2 && (exe_slot1_mul_op(2) || exe_slot1_mul_op(3)) && !slot1_cancel
-  val exe_slot2_use_slot1 = exe_slot1_div_req && !exe_slot0_div_enable
+  val exe_slot1_div_req = exe_slot1_div_enable && !slot1_cancel
+  // Owner selection is a property of the queued issue group, independent of
+  // whether its younger lane is canceled. Keep branch resolution off the wide
+  // divider operand/result forwarding muxes; cancellation still suppresses the
+  // request, wait state and EXE -> MEM validity through exe_slot1_div_req.
+  val exe_slot2_use_slot1 = exe_slot1_div_enable && !exe_slot0_div_enable
   val exe_slot2_req = exe_slot0_div_enable || exe_slot1_div_req
   val div_issued = Reg(Bool()) init False
   val div_done = Reg(Bool()) init False
@@ -386,7 +407,9 @@ case class ExeStage() extends Component {
   val div_forward_op = Mux(exe_slot2_use_slot1, exe_slot1_mul_op, exe_mul_div_op)
   val div_forward_dest = Mux(exe_slot2_use_slot1, exe_slot1_dest, exe_dest)
   val div_forward_gr_we = Mux(exe_slot2_use_slot1, exe_slot1_gr_we, exe_gr_we)
-  val div_forward_enable = exe_slot2_req && div_forward_gr_we && (div_forward_dest =/= B(0, 5 bits))
+  val exe_slot1_div_forward_req = exe_slot1_div_enable && !slot1_forward_cancel
+  val exe_slot2_forward_req = exe_slot0_div_enable || exe_slot1_div_forward_req
+  val div_forward_enable = exe_slot2_forward_req && div_forward_gr_we && (div_forward_dest =/= B(0, 5 bits))
   val div_forward_data = Mux(div_forward_op(2), div_result, mod_result)
 
   when(exe_flush_sign || slot1_cancel) {
@@ -448,10 +471,17 @@ case class ExeStage() extends Component {
       io.input.dcache_empty && io.input.icache_unbusy
   val cache_ctrl_payload_ready = Mux(preld_inst, preld_release, cache_ctrl_issued)
   val exe_payload_ready = (!div_wait && (!cache_ctrl_inst || cache_ctrl_payload_ready) && !tlbsrch_stall) || group_excp
-  val exe_to_mem_valid = exe_valid && exe_payload_ready
+  // mem_flush describes an older control-changing instruction or exception in
+  // MEM/MEM2. A younger EXE group must not leave the queue while its execution
+  // (including BRU resolution) is suppressed; otherwise a branch can commit
+  // its link result without ever redirecting the frontend.
+  val exe_to_mem_valid = exe_valid && exe_payload_ready &&
+      !io.input.mem_flush && !exe_flush_sign
   val exe_to_mem_resource_ready = group_excp || Mux(access_mem, io.input.data_addr_ok, True)
   val exe_to_mem_fire = exe_to_mem_valid && io.input.exe_to_mem_ready
-  val id_to_exe_ready = !exe_valid || exe_to_mem_fire
+  // The ID -> EXE queue owns input readiness. EXE only reports whether its
+  // current head was consumed this cycle.
+  val id_to_exe_ready = id_to_exe_reg.io.output.id_to_exe_ready
   exe_advance := exe_to_mem_fire
 
   val exe_request_valid = exe_to_mem_valid && io.input.exe_to_mem_capacity_ready &&
@@ -492,7 +522,7 @@ case class ExeStage() extends Component {
                   !excp && !exe_flush_sign && !io.input.mem_flush
   exe_slot3.io.input.exe_valid := bru_issue
 
-  when(exe_flush_sign) {
+  when(exe_flush_sign || io.input.mem_flush) {
     bru_issued := False
     bru_flush_pending := False
   } otherwise {
@@ -557,7 +587,12 @@ case class ExeStage() extends Component {
   io.output.exe_to_id_forward_bus := dep_need_stall ## forward_enable ## exe_dest ## lane0_exe_result
 
   val slot1_dest_zero = exe_slot1_dest === B"5'b00000"
-  val slot1_forward_enable = exe_slot1_gr_we && !slot1_dest_zero && exe_slot1_valid && exe_valid && !slot1_cancel && !exe_slot1_div_enable
+  // Cancellation still suppresses lane1 at EXE -> MEM, but it must not sit on
+  // the same-cycle EXE -> ID forwarding-enable cone. The current wrong-path ID
+  // work is killed by br_flush; the registered held cancel suppresses this
+  // nonexistent producer before redirected instructions can reach ID.
+  val slot1_forward_enable = exe_slot1_gr_we && !slot1_dest_zero &&
+    exe_slot1_valid && exe_valid && !exe_slot1_div_enable && !slot1_forward_cancel
   io.output.exe_slot1_to_id_forward_bus := (exe_slot1_load_op || exe_slot1_mul_enable || exe_slot1_div_enable) ## slot1_forward_enable ## exe_slot1_dest ## lane1_exe_result
   io.output.mem_slot1_valid  := exe_slot1_valid && !slot1_cancel
   io.output.mem_slot1_gr_we  := exe_slot1_gr_we
@@ -579,8 +614,11 @@ case class ExeStage() extends Component {
   io.output.mem_slot1_excp_num := lane1_excp_ale.asBits ## B(0, 9 bits)
 
   // -------------------------------------------------------------- registers
+  // Exceptions clear the whole queue; a branch only kills the younger queued
+  // entry while the current branch is allowed to retire into MEM/WB.
   id_to_exe_reg.io.input.flush           := exe_flush_sign
-  id_to_exe_reg.io.input.id_to_exe_ready := id_to_exe_ready
+  id_to_exe_reg.io.input.kill_younger    := bru_kill_younger
+  id_to_exe_reg.io.input.output_ready    := exe_to_mem_fire
   id_to_exe_reg.io.input.id_to_exe_valid := io.input.id_to_exe_valid
   id_to_exe_reg.io.input.exe_btb_target := io.input.exe_btb_target
   id_to_exe_reg.io.input.exe_btb_index := io.input.exe_btb_index
@@ -660,6 +698,7 @@ case class ExeStage() extends Component {
 
   // ------------------------------------------------------------ io outputs
   io.output.id_to_exe_ready  := id_to_exe_ready
+  io.output.id_to_exe_pending_writes := id_to_exe_reg.io.output.pending_writes
   io.output.exe_to_mem_valid := exe_to_mem_valid
   io.output.exe_to_mem_resource_ready := exe_to_mem_resource_ready
   io.output.exe_to_id_valid  := exe_valid
