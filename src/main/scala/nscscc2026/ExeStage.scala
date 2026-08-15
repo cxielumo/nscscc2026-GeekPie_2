@@ -11,6 +11,9 @@ case class ExeStage() extends Component {
       val exe_to_mem_ready = in Bool()
       val exe_to_mem_capacity_ready = in Bool()
       val id_to_exe_valid = in Bool()
+      // Four-lane packet migration input. Legacy scalar fields below remain
+      // the functional source until all decoders move to packet form.
+      val issue_packet = in(IssuePacket4())
       val exe_btb_target = in Bits(32 bits)
       val exe_btb_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
       val exe_btb_taken = in Bool()
@@ -100,6 +103,12 @@ case class ExeStage() extends Component {
     }
 
     val output = new Bundle {
+      val scheduled_valid_mask = out Bits(4 bits)
+      val scheduled_issue_slot = out Vec(Bits(3 bits), 4)
+      val group_b_slot3_mul_result = out Bits(64 bits)
+      val group_b_slot3_data_valid = out Bool()
+      val group_b_slot3_data_addr = out Bits(32 bits)
+      val packet = out(IssuePacket4())
       val id_to_exe_ready = out Bool()
       val exe_to_mem_valid = out Bool()
       val exe_to_mem_resource_ready = out Bool()
@@ -161,6 +170,8 @@ case class ExeStage() extends Component {
       val mem_slot1_excp_num = out Bits(10 bits)
       val exe_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val exe_slot1_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
+      val exe_group_b2_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
+      val exe_group_b3_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val id_to_exe_pending_writes = out Bits(CpuDefs.ID_TO_EXE_PENDING_WRITES_WD bits)
       val exe_slot2_to_id_forward_bus = out Bits(CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val exe_slot2_to_rf_bus = out Bits(CpuDefs.WB_TO_RF_BUS_WD bits)
@@ -194,11 +205,51 @@ case class ExeStage() extends Component {
       val data_wdata = out Bits(32 bits)
       val data_addr = out Bits(32 bits)
       val data_fetch = out Bool()
+      val data_request_valid_mask = out Bits(2 bits)
+      val data_requests = out Vec(DCacheL0Request(), 2)
     }
   }
 
   // ---------------------------------------------------------------- registers
   val id_to_exe_reg = IdToExeReg()
+  val registeredIssuePacket = id_to_exe_reg.io.output.exe_packet
+  val issue_scheduler4 = IssueScheduler4()
+  val packetMemory = Bits(4 bits)
+  val packetSerializing = Bits(4 bits)
+  packetMemory := B(0, 4 bits)
+  packetSerializing := B(0, 4 bits)
+  for (lane <- 0 until 4) {
+    packetMemory(lane) := registeredIssuePacket.lanes(lane).load ||
+      registeredIssuePacket.lanes(lane).store
+    packetSerializing(lane) := registeredIssuePacket.lanes(lane).exception
+  }
+  issue_scheduler4.io.input.candidateValid := registeredIssuePacket.validMask
+  issue_scheduler4.io.input.memory := packetMemory
+  issue_scheduler4.io.input.serializing := packetSerializing
+  issue_scheduler4.io.input.branch := B(0, 4 bits)
+  issue_scheduler4.io.input.prefixStop := B(0, 4 bits)
+  issue_scheduler4.io.input.slotReady := B(0xff, 8 bits)
+  issue_scheduler4.io.input.groupAEnable := True
+  issue_scheduler4.io.input.groupBEnable := True
+  for (lane <- 0 until 4) {
+    issue_scheduler4.io.input.capability(lane) := registeredIssuePacket.lanes(lane).capability
+  }
+  io.output.scheduled_valid_mask := issue_scheduler4.io.output.validMask
+  for (lane <- 0 until 4) {
+    io.output.scheduled_issue_slot(lane) := issue_scheduler4.io.output.issueSlot(lane)
+  }
+  val groupBAdvance = Bool()
+  val groupB = ExecutionClusterB()
+  groupB.io.input.packet := registeredIssuePacket
+  groupB.io.input.validMask := registeredIssuePacket.validMask
+  groupB.io.input.advance := groupBAdvance
+  groupB.io.input.flush := io.input.excp_flush || io.input.ertn_flush ||
+    io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush ||
+    io.input.mem_flush
+  groupB.io.input.csrVppn := io.input.csr_vppn
+  io.output.group_b_slot3_mul_result := groupB.io.output.laneMulResult(1)
+  io.output.group_b_slot3_data_valid := groupB.io.output.dataValid
+  io.output.group_b_slot3_data_addr := groupB.io.output.dataAddr
   val exe_valid = id_to_exe_reg.io.output.exe_valid
   val exe_btb_target = id_to_exe_reg.io.output.exe_btb_target
   val exe_btb_index = id_to_exe_reg.io.output.exe_btb_index
@@ -277,6 +328,10 @@ case class ExeStage() extends Component {
   val exe_slot1_src2_is_4 = id_to_exe_reg.io.output.exe_slot1_src2_is_4
   val exe_slot1_inst_ld_en = id_to_exe_reg.io.output.exe_slot1_inst_ld_en
   val exe_slot1_inst_st_en = id_to_exe_reg.io.output.exe_slot1_inst_st_en
+  val lane1_group_b = registeredIssuePacket.validMask(1) &&
+    registeredIssuePacket.lanes(1).issueSlotValid &&
+    registeredIssuePacket.lanes(1).issueSlot(2)
+  val lane1_group_a_valid = exe_valid && exe_slot1_valid && !lane1_group_b
 
   // ---------------------------------------------------------- combinational
   val exe_flush_sign = io.input.excp_flush || io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush
@@ -288,14 +343,14 @@ case class ExeStage() extends Component {
   val lane0_slot1 = exe_valid && exe_issue_slot_decoded(1)
   val lane0_slot2 = exe_valid && exe_issue_slot_decoded(2)
   val lane0_slot3 = exe_valid && exe_issue_slot_decoded(3)
-  val lane1_slot1 = exe_valid && exe_slot1_issue_slot_decoded(1)
-  val lane1_slot2 = exe_valid && exe_slot1_issue_slot_decoded(2)
-  val lane1_slot3 = exe_valid && exe_slot1_issue_slot_decoded(3)
-  val lane1_slot0 = exe_valid && exe_slot1_issue_slot_decoded(0)
+  val lane1_slot1 = lane1_group_a_valid && exe_slot1_issue_slot_decoded(1)
+  val lane1_slot2 = lane1_group_a_valid && exe_slot1_issue_slot_decoded(2)
+  val lane1_slot3 = lane1_group_a_valid && exe_slot1_issue_slot_decoded(3)
+  val lane1_slot0 = lane1_group_a_valid && exe_slot1_issue_slot_decoded(0)
 
   // Slot1 validity is already folded into the registered one-hot value. Keep
   // it off the shared execution-unit input mux selects.
-  val slot0_owner_lane1 = exe_slot1_issue_slot_decoded(0)
+  val slot0_owner_lane1 = lane1_slot0
   val exe_slot0 = ExeSlot0()
   exe_slot0.io.input.exe_res_from_csr := Mux(slot0_owner_lane1, False, exe_res_from_csr)
   exe_slot0.io.input.exe_alu_op := Mux(slot0_owner_lane1, exe_slot1_alu_op, exe_alu_op)
@@ -319,7 +374,7 @@ case class ExeStage() extends Component {
   val lane1_excp_ale = lane1_slot0 && exe_slot0.io.output.excp_ale
   val lane0_excp = exe_excp || lane0_excp_ale
 
-  val slot1_owner_lane1 = exe_slot1_issue_slot_decoded(1)
+  val slot1_owner_lane1 = lane1_slot1
   val slot1_alu_op = Mux(slot1_owner_lane1, exe_slot1_alu_op, exe_alu_op)
   val slot1_src1 = Mux(slot1_owner_lane1, exe_slot1_src1,
     Mux(exe_src1_is_pc, exe_pc, exe_rj_value))
@@ -335,18 +390,19 @@ case class ExeStage() extends Component {
   exe_slot1.io.input.exe_slot1_alu_op := slot1_alu_op
   exe_slot1.io.input.exe_slot1_src1 := slot1_src1
   exe_slot1.io.input.exe_slot1_src2 := slot1_src2
-  exe_slot1.io.input.exe_mul_div_op := B(0, 2 bits) ## slot1_mul_op(1 downto 0)
   exe_slot1.io.input.exe_mul_div_sign := slot1_mul_sign
   exe_slot1.io.input.exe_rj_value := slot1_src1
   exe_slot1.io.input.exe_rkd_value := slot1_src2
-  val exe_slot1_result = exe_slot1.io.output.exe_slot1_result
+  // Keep the multiplier off the EXE fast-result cone. Its result is carried
+  // separately through mul_result and selected in MEM according to mul_op.
+  val exe_slot1_alu_result = exe_slot1.io.output.alu_result
   val exe_slot0_mul_enable = lane0_slot1 && (exe_mul_div_op(0) || exe_mul_div_op(1))
   val exe_slot1_mul_enable = lane1_slot1 && (exe_slot1_mul_op(0) || exe_slot1_mul_op(1))
 
   // The owner bit is meaningful only while the queue head is valid. Gating it
   // here prevents stale slot metadata from toggling the BRU input muxes during
   // empty EXE cycles without changing any valid instruction's lane selection.
-  val slot3_owner_lane1 = exe_valid && exe_slot1_issue_slot_decoded(3)
+  val slot3_owner_lane1 = lane1_slot3
   val slot3_bru_op = Mux(slot3_owner_lane1, exe_slot1_bru_op, exe_bru_op)
   val slot3_pc = Mux(slot3_owner_lane1, exe_slot1_pc, exe_pc)
   val slot3_imm = Mux(slot3_owner_lane1, exe_slot1_imm, exe_imm)
@@ -427,19 +483,106 @@ case class ExeStage() extends Component {
   }
 
   val lane0_exe_result = Mux(lane0_slot0, exe_slot0_result, B(0, 32 bits)) |
-      Mux(lane0_slot1, exe_slot1_result, B(0, 32 bits)) |
+      Mux(lane0_slot1, exe_slot1_alu_result, B(0, 32 bits)) |
       Mux(lane0_slot3, exe_slot3.io.output.link_result, B(0, 32 bits))
-  val lane1_exe_result = Mux(lane1_slot1, exe_slot1_result, B(0, 32 bits)) |
+  val lane1_exe_result = Mux(lane1_slot1, exe_slot1_alu_result, B(0, 32 bits)) |
       Mux(lane1_slot0, exe_slot0_result, B(0, 32 bits)) |
       Mux(lane1_slot3, exe_slot3.io.output.link_result, B(0, 32 bits))
+  val groupBExcpAle = groupB.io.output.laneExcpAle.orR
+  val lane1PacketExcpAle = lane1_excp_ale || groupB.io.output.lane1ExcpAle
+  val aleExceptionMask = B(0, 6 bits) ## True ## B(0, 9 bits)
+  val executeLaneException = Bits(4 bits)
+  executeLaneException(0) := lane0_excp
+  executeLaneException(1) := registeredIssuePacket.lanes(1).exception || lane1PacketExcpAle
+  executeLaneException(2) := registeredIssuePacket.lanes(2).exception ||
+    groupB.io.output.laneExcpAle(0)
+  executeLaneException(3) := registeredIssuePacket.lanes(3).exception ||
+    groupB.io.output.laneExcpAle(1)
+  val requestMemMask = Bits(4 bits)
+  requestMemMask := B(0, 4 bits)
+  var olderPacketException: Bool = False
+  for (lane <- 0 until 4) {
+    // A redirecting lane0 branch retires, but its speculative lane1 successor
+    // must not leave a memory response outstanding in the retiring packet.
+    val laneCanceled = if (lane == 1) slot1_cancel else False
+    requestMemMask(lane) := registeredIssuePacket.memMask(lane) &&
+      !laneCanceled && !executeLaneException(lane) && !olderPacketException
+    olderPacketException = olderPacketException |
+      (registeredIssuePacket.validMask(lane) && executeLaneException(lane))
+  }
+  val memoryTxnCounter = Reg(UInt(2 bits)) init 0
+  val executedMemData = Vec(Bits(32 bits), 4)
+  for (lane <- 0 until 4) {
+    val packetLane = registeredIssuePacket.lanes(lane)
+    val groupBOwnsLane = groupB.io.output.dataValid &&
+      (groupB.io.output.dataLane === B(lane, 2 bits))
+    val groupAOwnsLane = registeredIssuePacket.validMask(lane) &&
+      packetLane.issueSlotValid && !packetLane.issueSlot(2) &&
+      (packetLane.load || packetLane.store)
+    executedMemData(lane) := Mux(packetLane.store && groupBOwnsLane,
+      groupB.io.output.dataWdata,
+      Mux(packetLane.store && groupAOwnsLane, exe_slot0.io.output.data_wdata,
+        packetLane.memData))
+  }
+
+  val executePacket = IssuePacket4()
+  executePacket.validMask := registeredIssuePacket.validMask
+  executePacket.memMask := requestMemMask
+  executePacket.memTxnId := memoryTxnCounter.asBits
+  executePacket.memValid := requestMemMask.orR
+  executePacket.memLane := Tools.encode(Tools.firstOne(requestMemMask)).asBits.resize(2)
+  executePacket.branchLaneValid := registeredIssuePacket.branchLaneValid
+  executePacket.branchLane := registeredIssuePacket.branchLane
+  IssuePacket4Util.copyLane(executePacket.lanes(0), registeredIssuePacket.lanes(0),
+    lane0_exe_result, Mux(lane0_slot1, exe_slot1.io.output.mul_result,
+      registeredIssuePacket.lanes(0).mulResult),
+    registeredIssuePacket.lanes(0).exception || lane0_excp_ale,
+    registeredIssuePacket.lanes(0).exceptionNum |
+      Mux(lane0_excp_ale, aleExceptionMask, B(0, 16 bits)),
+    executedMemData(0),
+    registeredIssuePacket.lanes(0).memPaddr)
+  IssuePacket4Util.copyLane(executePacket.lanes(1), registeredIssuePacket.lanes(1),
+    lane1_exe_result, Mux(lane1_slot1, exe_slot1.io.output.mul_result,
+      registeredIssuePacket.lanes(1).mulResult),
+    registeredIssuePacket.lanes(1).exception || lane1PacketExcpAle,
+    registeredIssuePacket.lanes(1).exceptionNum |
+      Mux(lane1PacketExcpAle, aleExceptionMask, B(0, 16 bits)),
+    executedMemData(1),
+    registeredIssuePacket.lanes(1).memPaddr)
+  IssuePacket4Util.copyLane(executePacket.lanes(2), registeredIssuePacket.lanes(2),
+    groupB.io.output.laneResult(0), groupB.io.output.laneMulResult(0),
+    registeredIssuePacket.lanes(2).exception || groupB.io.output.laneExcpAle(0),
+    registeredIssuePacket.lanes(2).exceptionNum |
+      Mux(groupB.io.output.laneExcpAle(0), aleExceptionMask, B(0, 16 bits)),
+    executedMemData(2),
+    registeredIssuePacket.lanes(2).memPaddr)
+  IssuePacket4Util.copyLane(executePacket.lanes(3), registeredIssuePacket.lanes(3),
+    groupB.io.output.laneResult(1), groupB.io.output.laneMulResult(1),
+    registeredIssuePacket.lanes(3).exception || groupB.io.output.laneExcpAle(1),
+    registeredIssuePacket.lanes(3).exceptionNum |
+      Mux(groupB.io.output.laneExcpAle(1), aleExceptionMask, B(0, 16 bits)),
+    executedMemData(3),
+    registeredIssuePacket.lanes(3).memPaddr)
 
   val dest_zero = exe_dest === B"5'b00000"
   val forward_enable = exe_gr_we & ~dest_zero & exe_valid & !exe_slot0_div_enable
   val dep_need_stall = exe_load_op | exe_slot0_mul_enable
 
   val slot0_active = lane0_slot0 || (lane1_slot0 && !slot1_cancel)
-  val access_mem = slot0_active && exe_slot0.io.output.access_mem
-  val error_va   = exe_slot0.io.output.error_va
+  val groupAMemMask = Bits(4 bits)
+  val groupBMemMask = Bits(4 bits)
+  for (lane <- 0 until 4) {
+    groupAMemMask(lane) := requestMemMask(lane) &&
+      !registeredIssuePacket.lanes(lane).issueSlot(2)
+    groupBMemMask(lane) := requestMemMask(lane) &&
+      registeredIssuePacket.lanes(lane).issueSlot(2)
+  }
+  val groupAAccessMem = groupAMemMask.orR
+  val groupBAccessMem = groupBMemMask.orR
+  val primaryGroupBMem = !groupAAccessMem && groupBAccessMem
+  val access_mem = groupAAccessMem || groupBAccessMem
+  val error_va   = Mux(primaryGroupBMem, groupB.io.output.errorVa,
+    exe_slot0.io.output.error_va)
   val excp       = lane0_excp
   val excp_num   = lane0_excp_ale ## exe_excp_num
 
@@ -462,15 +605,18 @@ case class ExeStage() extends Component {
   val preld_en = Bool()
   val tlbsrch_stall = exe_tlbsrch && io.input.mem_wr_tlbehi
 
-  val lane1_excp = exe_slot1_valid && !slot1_cancel && lane1_excp_ale
-  val group_excp = excp || lane1_excp
+  val lane1_excp = exe_slot1_valid && !slot1_cancel && lane1PacketExcpAle
+  val groupBExcp = groupBExcpAle
+  val group_excp = excp || lane1_excp || groupBExcp
   // Cache-control requests are armed only after older work has left MEM1, then
   // accepted independently of the EXE/MEM transfer. PRELD additionally waits
   // for its refill to drain before it can leave EXE.
   val preld_release = preld_inst && cache_ctrl_issued &&
       io.input.dcache_empty && io.input.icache_unbusy
   val cache_ctrl_payload_ready = Mux(preld_inst, preld_release, cache_ctrl_issued)
-  val exe_payload_ready = (!div_wait && (!cache_ctrl_inst || cache_ctrl_payload_ready) && !tlbsrch_stall) || group_excp
+  val exe_payload_ready = (!div_wait && !groupB.io.output.divWait &&
+    !groupB.io.output.mulWait && (!cache_ctrl_inst || cache_ctrl_payload_ready) &&
+    !tlbsrch_stall) || excp
   // mem_flush describes an older control-changing instruction or exception in
   // MEM/MEM2. A younger EXE group must not leave the queue while its execution
   // (including BRU resolution) is suppressed; otherwise a branch can commit
@@ -479,6 +625,7 @@ case class ExeStage() extends Component {
       !io.input.mem_flush && !exe_flush_sign
   val exe_to_mem_resource_ready = group_excp || Mux(access_mem, io.input.data_addr_ok, True)
   val exe_to_mem_fire = exe_to_mem_valid && io.input.exe_to_mem_ready
+  groupBAdvance := exe_to_mem_fire
   // The ID -> EXE queue owns input readiness. EXE only reports whether its
   // current head was consumed this cycle.
   val id_to_exe_ready = id_to_exe_reg.io.output.id_to_exe_ready
@@ -486,13 +633,15 @@ case class ExeStage() extends Component {
 
   val exe_request_valid = exe_to_mem_valid && io.input.exe_to_mem_capacity_ready &&
       !exe_flush_sign && !io.input.mem_flush
-  dcache_req_or_inst_en := slot0_active && !slot0_excp && access_mem && exe_request_valid
+  dcache_req_or_inst_en := slot0_active && !slot0_excp && groupAAccessMem && exe_request_valid
+  val groupBDataValid = groupB.io.output.dataValid && exe_request_valid && !groupBExcp
 
   val cache_ctrl_request_valid = cache_ctrl_pending && !exe_flush_sign && !io.input.mem_flush
   icacop_op_en := cache_ctrl_request_valid && icacop_inst
   dcacop_op_en := cache_ctrl_request_valid && dcacop_inst
   preld_en := cache_ctrl_request_valid && preld_inst
-  val dcache_request_fire = (exe_slot0.io.output.data_valid || dcacop_op_en || preld_en) && io.input.data_addr_ok
+  val dcache_request_fire = (exe_slot0.io.output.data_valid || groupBDataValid ||
+    dcacop_op_en || preld_en) && io.input.data_addr_ok
   val icacop_request_fire = icacop_op_en && io.input.icache_unbusy
   val cache_ctrl_request_fire = icacop_request_fire ||
       ((dcacop_op_en || preld_en) && io.input.data_addr_ok)
@@ -517,6 +666,9 @@ case class ExeStage() extends Component {
     div_issued := False
     div_done := False
   }
+  when(exe_to_mem_fire && requestMemMask.orR) {
+    memoryTxnCounter := memoryTxnCounter + 1
+  }
 
   val bru_issue = exe_valid && (lane0_slot3 || lane1_slot3) && !bru_issued && (slot3_bru_op.orR || slot3_btb_en) &&
                   !excp && !exe_flush_sign && !io.input.mem_flush
@@ -538,9 +690,64 @@ case class ExeStage() extends Component {
     }
   }
 
-  val data_valid = exe_slot0.io.output.data_valid
-  val data_addr  = exe_slot0.io.output.data_addr
-  val data_wdata = exe_slot0.io.output.data_wdata
+  val data_valid = Mux(primaryGroupBMem, groupBDataValid, exe_slot0.io.output.data_valid)
+  val data_addr  = Mux(primaryGroupBMem, groupB.io.output.dataAddr,
+    exe_slot0.io.output.data_addr)
+  val data_wdata = Mux(primaryGroupBMem, groupB.io.output.dataWdata,
+    exe_slot0.io.output.data_wdata)
+
+  val groupARequest = DCacheL0Request()
+  val groupBRequest = DCacheL0Request()
+  val cacheControlRequest = DCacheL0Request()
+  val groupADataLane = Tools.encode(Tools.firstOne(groupAMemMask)).asBits.resize(2)
+
+  groupARequest.lane := groupADataLane
+  groupARequest.packetId := executePacket.memTxnId
+  groupARequest.hasOlder := False
+  groupARequest.op := Mux(groupADataLane === B(1, 2 bits),
+    registeredIssuePacket.lanes(1).store, registeredIssuePacket.lanes(0).store)
+  groupARequest.size := exe_slot0.io.output.data_size
+  groupARequest.vaddr := exe_slot0.io.output.data_addr
+  groupARequest.wstrb := exe_slot0.io.output.data_wstrb
+  groupARequest.wdata := exe_slot0.io.output.data_wdata
+  groupARequest.dcacop := False
+  groupARequest.cacopMode := B(0, 2 bits)
+  groupARequest.preld := False
+
+  groupBRequest.lane := groupB.io.output.dataLane
+  groupBRequest.packetId := executePacket.memTxnId
+  groupBRequest.hasOlder := groupAAccessMem
+  groupBRequest.op := groupB.io.output.dataOp
+  groupBRequest.size := groupB.io.output.dataSize
+  groupBRequest.vaddr := groupB.io.output.dataAddr
+  groupBRequest.wstrb := groupB.io.output.dataWstrb
+  groupBRequest.wdata := groupB.io.output.dataWdata
+  groupBRequest.dcacop := False
+  groupBRequest.cacopMode := B(0, 2 bits)
+  groupBRequest.preld := False
+
+  cacheControlRequest.lane := B(0, 2 bits)
+  cacheControlRequest.packetId := executePacket.memTxnId
+  cacheControlRequest.hasOlder := False
+  cacheControlRequest.op := False
+  cacheControlRequest.size := exe_slot0.io.output.data_size
+  cacheControlRequest.vaddr := exe_slot0.io.output.data_addr
+  cacheControlRequest.wstrb := exe_slot0.io.output.data_wstrb
+  cacheControlRequest.wdata := exe_slot0.io.output.data_wdata
+  cacheControlRequest.dcacop := dcacop_op_en
+  cacheControlRequest.cacopMode := cacop_op_mode
+  cacheControlRequest.preld := preld_en
+
+  val groupARequestValid = groupAAccessMem && exe_slot0.io.output.data_valid
+  val groupBRequestValid = groupBAccessMem && groupBDataValid
+  val normalRequestCountTwo = groupARequestValid && groupBRequestValid
+  val normalRequestValid = groupARequestValid || groupBRequestValid
+  val cacheControlRequestValid = dcacop_op_en || preld_en
+  io.output.data_request_valid_mask := Mux(cacheControlRequestValid, B"2'b01",
+    normalRequestCountTwo ## normalRequestValid)
+  io.output.data_requests(0) := Mux(cacheControlRequestValid, cacheControlRequest,
+    Mux(groupARequestValid, groupARequest, groupBRequest))
+  io.output.data_requests(1) := groupBRequest
 
   val exe_invtlb_asid = exe_rj_value(9 downto 0)
   val exe_invtlb_vpn  = exe_rkd_value(31 downto 13)
@@ -594,6 +801,22 @@ case class ExeStage() extends Component {
   val slot1_forward_enable = exe_slot1_gr_we && !slot1_dest_zero &&
     exe_slot1_valid && exe_valid && !exe_slot1_div_enable && !slot1_forward_cancel
   io.output.exe_slot1_to_id_forward_bus := (exe_slot1_load_op || exe_slot1_mul_enable || exe_slot1_div_enable) ## slot1_forward_enable ## exe_slot1_dest ## lane1_exe_result
+  for (lane <- 2 until 4) {
+    val packetLane = executePacket.lanes(lane)
+    val mulResult = Mux(packetLane.mulOp(0), packetLane.mulResult(31 downto 0),
+      Mux(packetLane.mulOp(1), packetLane.mulResult(63 downto 32), packetLane.result))
+    val depNeedStall = packetLane.load ||
+      (packetLane.mulOp(1 downto 0).orR && groupB.io.output.mulWait) ||
+      (packetLane.mulOp(3 downto 2).orR && groupB.io.output.divWait)
+    val forwardEnable = exe_valid && executePacket.validMask(lane) && packetLane.grWe &&
+      (packetLane.dest =/= B(0, 5 bits)) && !packetLane.exception
+    val forwardBus = depNeedStall ## forwardEnable ## packetLane.dest ## mulResult
+    if (lane == 2) {
+      io.output.exe_group_b2_to_id_forward_bus := forwardBus
+    } else {
+      io.output.exe_group_b3_to_id_forward_bus := forwardBus
+    }
+  }
   io.output.mem_slot1_valid  := exe_slot1_valid && !slot1_cancel
   io.output.mem_slot1_gr_we  := exe_slot1_gr_we
   io.output.mem_slot1_dest   := exe_slot1_dest
@@ -605,13 +828,16 @@ case class ExeStage() extends Component {
   io.output.mem_slot1_mem_size := exe_slot1_mem_size
   io.output.mem_slot1_load_op := exe_slot1_load_op
   io.output.mem_slot1_store_op := exe_slot1_store_op
-  io.output.mem_slot1_st_data := exe_slot0.io.output.data_wdata
-  io.output.mem_slot1_ld_vaddr := exe_slot0.io.output.data_addr
+  io.output.mem_slot1_st_data := Mux(lane1_group_b,
+    groupB.io.output.dataWdata, exe_slot0.io.output.data_wdata)
+  io.output.mem_slot1_ld_vaddr := Mux(lane1_group_b,
+    groupB.io.output.dataAddr, exe_slot0.io.output.data_addr)
   io.output.mem_slot1_inst_ld_en := exe_slot1_inst_ld_en
   io.output.mem_slot1_inst_st_en := exe_slot1_inst_st_en
-  io.output.mem_slot1_error_va := exe_slot0.io.output.error_va
-  io.output.mem_slot1_excp := lane1_excp_ale
-  io.output.mem_slot1_excp_num := lane1_excp_ale.asBits ## B(0, 9 bits)
+  io.output.mem_slot1_error_va := Mux(lane1_group_b,
+    groupB.io.output.errorVa, exe_slot0.io.output.error_va)
+  io.output.mem_slot1_excp := lane1PacketExcpAle
+  io.output.mem_slot1_excp_num := lane1PacketExcpAle.asBits ## B(0, 9 bits)
 
   // -------------------------------------------------------------- registers
   // Exceptions clear the whole queue; a branch only kills the younger queued
@@ -620,6 +846,7 @@ case class ExeStage() extends Component {
   id_to_exe_reg.io.input.kill_younger    := bru_kill_younger
   id_to_exe_reg.io.input.output_ready    := exe_to_mem_fire
   id_to_exe_reg.io.input.id_to_exe_valid := io.input.id_to_exe_valid
+  id_to_exe_reg.io.input.exe_packet := io.input.issue_packet
   id_to_exe_reg.io.input.exe_btb_target := io.input.exe_btb_target
   id_to_exe_reg.io.input.exe_btb_index := io.input.exe_btb_index
   id_to_exe_reg.io.input.exe_btb_taken := io.input.exe_btb_taken
@@ -698,6 +925,7 @@ case class ExeStage() extends Component {
 
   // ------------------------------------------------------------ io outputs
   io.output.id_to_exe_ready  := id_to_exe_ready
+  io.output.packet := executePacket
   io.output.id_to_exe_pending_writes := id_to_exe_reg.io.output.pending_writes
   io.output.exe_to_mem_valid := exe_to_mem_valid
   io.output.exe_to_mem_resource_ready := exe_to_mem_resource_ready
@@ -714,9 +942,12 @@ case class ExeStage() extends Component {
   io.output.cacop_op_mode   := cacop_op_mode
   io.output.preld_en        := preld_en
   io.output.data_valid      := data_valid
-  io.output.data_op         := Mux(slot0_owner_lane1, exe_slot1_store_op, exe_store_op) && !exe_cacop && !exe_preld
-  io.output.data_size       := exe_slot0.io.output.data_size
-  io.output.data_wstrb      := exe_slot0.io.output.data_wstrb
+  io.output.data_op         := Mux(primaryGroupBMem, groupB.io.output.dataOp,
+    Mux(slot0_owner_lane1, exe_slot1_store_op, exe_store_op)) && !exe_cacop && !exe_preld
+  io.output.data_size       := Mux(primaryGroupBMem, groupB.io.output.dataSize,
+    exe_slot0.io.output.data_size)
+  io.output.data_wstrb      := Mux(primaryGroupBMem, groupB.io.output.dataWstrb,
+    exe_slot0.io.output.data_wstrb)
   io.output.data_wdata      := data_wdata
   io.output.data_addr       := data_addr
   io.output.data_fetch      := dcache_request_fire || icacop_request_fire ||

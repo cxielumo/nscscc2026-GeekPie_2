@@ -6,6 +6,7 @@ case class ExeToMemReg() extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val flush = in Bool()
+      val packet = in(IssuePacket4())
       val storage_ready = in Bool()
       val transfer_fire = in Bool()
       val mem_csr_data = in Bits(32 bits)
@@ -69,6 +70,7 @@ case class ExeToMemReg() extends Component {
     }
 
     val output = new Bundle {
+      val packet = out(IssuePacket4())
       val mem_valid = out Bool()
       val mem_csr_data = out Bits(32 bits)
       val mem_csr_rstat_en = out Bool()
@@ -132,6 +134,7 @@ case class ExeToMemReg() extends Component {
   }
 
   val mem_valid = Reg(Bool()) init False
+  val mem_packet = Reg(IssuePacket4()).initZero()
   val mem_csr_data = Reg(Bits(32 bits)) init 0
   val mem_csr_rstat_en = Reg(Bool()) init False
   val mem_st_data = Reg(Bits(32 bits)) init 0
@@ -199,6 +202,7 @@ case class ExeToMemReg() extends Component {
   }
 
   when(io.input.transfer_fire) {
+    mem_packet := io.input.packet
     mem_csr_data := io.input.mem_csr_data
     mem_csr_rstat_en := io.input.mem_csr_rstat_en
     mem_st_data := io.input.mem_st_data
@@ -318,4 +322,6 @@ case class ExeToMemReg() extends Component {
   io.output.mem_slot1_error_va := mem_slot1_error_va
   io.output.mem_slot1_excp := mem_slot1_excp
   io.output.mem_slot1_excp_num := mem_slot1_excp_num
+
+  io.output.packet := mem_packet
 }

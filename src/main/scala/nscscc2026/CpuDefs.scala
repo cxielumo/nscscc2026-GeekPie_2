@@ -12,9 +12,17 @@ object CpuDefs {
   val ISSUE_SLOT1          = 1
   val ISSUE_SLOT2          = 2
   val ISSUE_SLOT3          = 3
+  // Four-wide migration constants. The legacy two-bit issue_slot bus stays
+  // intact until the old execute path is fully replaced by IssuePacket4.
+  val ISSUE_LANES           = 4
+  val ISSUE_GROUPS          = 2
+  val ISSUE_CLUSTER_SLOTS  = 4
+  val ISSUE_TOTAL_SLOTS    = ISSUE_GROUPS * ISSUE_CLUSTER_SLOTS
+  val ISSUE_SLOT4_WD       = 3
+  val ISSUE_VALID_MASK_WD  = ISSUE_LANES
   val ID_TO_EXE_DEPTH      = 2
-  // Non-head queue entries, each with two {write-valid, destination} records.
-  val ID_TO_EXE_PENDING_WRITES_WD = (ID_TO_EXE_DEPTH - 1) * 2 * 6
+  // Non-head queue entries, each with four {write-valid, destination} records.
+  val ID_TO_EXE_PENDING_WRITES_WD = (ID_TO_EXE_DEPTH - 1) * ISSUE_LANES * 6
   val WB_TO_RF_BUS_WD      = 38
   val EXE_TO_ID_FORWARD_BUS = 39
   val MEM_TO_ID_FORWARD_BUS = 39

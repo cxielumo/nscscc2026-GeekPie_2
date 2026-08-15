@@ -12,14 +12,15 @@ case class ExeSlot1() extends Component {
       val exe_slot1_alu_op = in Bits(14 bits)
       val exe_slot1_src1 = in Bits(32 bits)
       val exe_slot1_src2 = in Bits(32 bits)
-      val exe_mul_div_op = in Bits(4 bits)
       val exe_mul_div_sign = in Bool()
       val exe_rj_value = in Bits(32 bits)
       val exe_rkd_value = in Bits(32 bits)
     }
 
     val output = new Bundle {
-      val exe_slot1_result = out Bits(32 bits)
+      // Fast result used by EXE forwarding and the non-multiply MEM path.
+      // Multiply instructions use the dedicated 64-bit mul_result below.
+      val alu_result = out Bits(32 bits)
       val mul_result = out Bits(64 bits)
     }
   }
@@ -35,9 +36,6 @@ case class ExeSlot1() extends Component {
   u_mul.io.input.x          := io.input.exe_rj_value
   u_mul.io.input.y          := io.input.exe_rkd_value
 
-  io.output.exe_slot1_result :=
-    Mux(io.input.exe_mul_div_op(0), u_mul.io.output.result(31 downto 0), B(0, 32 bits)) |
-    Mux(io.input.exe_mul_div_op(1), u_mul.io.output.result(63 downto 32), B(0, 32 bits)) |
-    Mux(!io.input.exe_mul_div_op(0) && !io.input.exe_mul_div_op(1), u_alu.io.output.alu_result, B(0, 32 bits))
+  io.output.alu_result := u_alu.io.output.alu_result
   io.output.mul_result := u_mul.io.output.result
 }

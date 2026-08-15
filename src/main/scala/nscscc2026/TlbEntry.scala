@@ -5,8 +5,7 @@ import spinal.core._
 abstract class TLBEntry(
     tlbnum: Int,
     definitionName: String,
-    pipelineOutput: Boolean,
-    pipelineTranslatedTag: Boolean = false
+    pipelineOutput: Boolean
 ) extends Component {
   setDefinitionName(definitionName)
   noIoPrefix()
@@ -291,21 +290,13 @@ abstract class TLBEntry(
     io.output.mat := mat_r
     io.output.plv := plv_r
   } else {
-    val translatedTag_r = if (pipelineTranslatedTag) {
-      val r = Reg(Bits(CacheConfig.TagWidth bits)) init 0
-      r := lookupTranslatedTag
-      Some(r)
-    } else {
-      None
-    }
-
     io.output.valid := lookupValid
     io.output.found := lookupFound
     io.output.index := lookupIndex
     io.output.hit := lookupValid && lookupFound
     io.output.ps := lookupPs
     io.output.ppn := lookupPpn
-    io.output.translated_tag := translatedTag_r.getOrElse(lookupTranslatedTag)
+    io.output.translated_tag := lookupTranslatedTag
     io.output.v := lookupV
     io.output.d := lookupD
     io.output.mat := lookupMat
@@ -394,11 +385,7 @@ abstract class TLBEntry(
   }
 }
 
-// Keep the one-cycle TLB metadata response, but add a second register only on
-// the translated tag consumed by ICache. This cuts the TLB -> ICache tag path
-// without delaying BTB/exception decisions by another cycle.
-case class ITLBENTRY(tlbnum: Int = 32)
-    extends TLBEntry(tlbnum, "itlb_entry", pipelineOutput = false, pipelineTranslatedTag = true)
+case class ITLBENTRY(tlbnum: Int = 32) extends TLBEntry(tlbnum, "itlb_entry", pipelineOutput = false)
 
 // Register the translated DTLB result so the CAM/select tree stays out of the
 // DCache lookup and MEM forwarding timing path.

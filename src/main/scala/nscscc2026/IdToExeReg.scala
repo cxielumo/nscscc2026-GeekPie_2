@@ -4,6 +4,7 @@ import spinal.core._
 
 /** Payload held by one entry of the ID -> EXE elastic buffer. */
 class IdToExePayload extends Bundle {
+  val exe_packet = IssuePacket4()
   val exe_btb_target = Bits(32 bits)
   val exe_btb_index = Bits(CpuDefs.BTB_INDEX_WD bits)
   val exe_btb_taken = Bool()
@@ -175,10 +176,20 @@ case class IdToExeReg() extends Component {
     (tailEntry.exe_dest =/= B(0, 5 bits))
   val lane1Write = pendingValid && tailEntry.exe_slot1_valid &&
     tailEntry.exe_slot1_gr_we && (tailEntry.exe_slot1_dest =/= B(0, 5 bits))
+  val lane2Write = pendingValid && tailEntry.exe_packet.validMask(2) &&
+    tailEntry.exe_packet.lanes(2).grWe &&
+    (tailEntry.exe_packet.lanes(2).dest =/= B(0, 5 bits))
+  val lane3Write = pendingValid && tailEntry.exe_packet.validMask(3) &&
+    tailEntry.exe_packet.lanes(3).grWe &&
+    (tailEntry.exe_packet.lanes(3).dest =/= B(0, 5 bits))
   io.output.pending_writes(5 downto 0) :=
     lane0Write.asBits ## tailEntry.exe_dest
   io.output.pending_writes(11 downto 6) :=
     lane1Write.asBits ## tailEntry.exe_slot1_dest
+  io.output.pending_writes(17 downto 12) :=
+    lane2Write.asBits ## tailEntry.exe_packet.lanes(2).dest
+  io.output.pending_writes(23 downto 18) :=
+    lane3Write.asBits ## tailEntry.exe_packet.lanes(3).dest
 
   def capture(entry: IdToExeStoredPayload): Unit = {
     entry.assignSomeByName(io.input)

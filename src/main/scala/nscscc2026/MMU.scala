@@ -86,11 +86,6 @@ class MMU(tlbnum: Int = 32) extends Component {
   val tlbReadIndex = Bits(tlbIndexWidth bits)
   val instPaddrBuffer = Reg(Bits(32 bits))
   val instAddrTransBuffer = Reg(Bool())
-  // The ITLB translated tag now has an additional output register. Delay the
-  // direct-address alternative and translation mode by the same cycle so both
-  // tag sources remain aligned at the ICache boundary.
-  val instPaddrResult = Reg(Bits(32 bits)) init 0
-  val instAddrTransResult = Reg(Bool()) init False
   // Keep the direct-address result and translation mode aligned with the
   // registered DTLB response.
   val dataPaddrBuffer = Reg(Bits(32 bits)) init 0
@@ -227,23 +222,20 @@ class MMU(tlbnum: Int = 32) extends Component {
     instAddrTransBuffer := io.input.inst_addr_trans_en
   }
 
-  instPaddrResult := instPaddrBuffer
-  instAddrTransResult := instAddrTransBuffer
-
   when(io.input.data_fetch) {
     dataPaddrBuffer := incomingDataPaddr
     dataAddrTransBuffer := io.input.data_addr_trans_en
     dataAddrTransTagBuffer.foreach(_ := io.input.data_addr_trans_en)
   }
 
-  instPaddr := instPaddrResult
+  instPaddr := instPaddrBuffer
 
   io.output.inst_offset := io.input.inst_vaddr(3 downto 0)
   io.output.inst_index := io.input.inst_vaddr(
     CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth
   )
   io.output.inst_tag := Mux(
-    instAddrTransResult,
+    instAddrTransBuffer,
     itlbEntry.io.output.translated_tag,
     instPaddr(31 downto CacheConfig.TagLsb)
   )

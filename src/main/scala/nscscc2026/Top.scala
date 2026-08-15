@@ -97,10 +97,22 @@ case class Top() extends Component {
     val addr_trans   = new MMU(CpuDefs.TLBNUM)
     val icache       = ICache()
     val dcache       = DCache()
+    val dcache_l0_request_queue = DCacheL0RequestQueue()
     val dcache_request_queue = DCacheRequestQueue()
+    val dcache_response_tag_queue = DCacheResponseTagQueue()
+    val dataTranslationValid = Reg(Bool()) init False
+    val dataTranslationLane = Reg(Bits(2 bits)) init 0
+    val dataTranslationPacketId = Reg(Bits(2 bits)) init 0
+    val dataTranslationVaddr = Reg(Bits(32 bits)) init 0
+    val dataTranslationOp = Reg(Bool()) init False
+    val dataTranslationDcacop = Reg(Bool()) init False
+    val dataTranslationCacopMode = Reg(Bits(2 bits)) init 0
+    val dataTranslationPreld = Reg(Bool()) init False
     val btb          = Btb()
 
-    val dcacheSystemEmpty = dcache.io.output.dcache_empty && dcache_request_queue.io.output.empty
+    val dcacheSystemEmpty = dcache.io.output.dcache_empty &&
+      dcache_l0_request_queue.io.output.empty && dcache_request_queue.io.output.empty &&
+      !dcache_response_tag_queue.io.output.valid
 
     // EXE/MEM is a valid-ready channel with an atomic Cache side request.
     // MEM uses capacity to drain its current payload independently, then
@@ -133,6 +145,10 @@ case class Top() extends Component {
       if_stage.io.input.inst_rdata      := icache.io.output.rdata
       if_stage.io.input.inst_rdata_next := icache.io.output.rdata_next
       if_stage.io.input.inst_rdata_next_valid := icache.io.output.rdata_next_valid
+      if_stage.io.input.inst_rdata_next2 := icache.io.output.rdata_next2
+      if_stage.io.input.inst_rdata_next2_valid := icache.io.output.rdata_next2_valid
+      if_stage.io.input.inst_rdata_next3 := icache.io.output.rdata_next3
+      if_stage.io.input.inst_rdata_next3_valid := icache.io.output.rdata_next3_valid
       if_stage.io.input.csr_pg          := u_csr.io.output.pg_out
       if_stage.io.input.csr_da          := u_csr.io.output.da_out
       if_stage.io.input.csr_dmw0        := u_csr.io.output.dmw0_out
@@ -148,6 +164,14 @@ case class Top() extends Component {
       if_stage.io.input.btb1_taken      := btb.io.output.taken1
       if_stage.io.input.btb1_en         := btb.io.output.ret1_en
       if_stage.io.input.btb1_index      := btb.io.output.ret1_index
+      if_stage.io.input.btb2_ret_pc     := btb.io.output.ret2_pc
+      if_stage.io.input.btb2_taken      := btb.io.output.taken2
+      if_stage.io.input.btb2_en         := btb.io.output.ret2_en
+      if_stage.io.input.btb2_index      := btb.io.output.ret2_index
+      if_stage.io.input.btb3_ret_pc     := btb.io.output.ret3_pc
+      if_stage.io.input.btb3_taken      := btb.io.output.taken3
+      if_stage.io.input.btb3_en         := btb.io.output.ret3_en
+      if_stage.io.input.btb3_index      := btb.io.output.ret3_index
       if_stage.io.input.inst_tlb_valid  := addr_trans.io.output.inst_tlb_valid
       if_stage.io.input.inst_tlb_found  := addr_trans.io.output.inst_tlb_found
       if_stage.io.input.inst_tlb_v      := addr_trans.io.output.inst_tlb_v
@@ -162,6 +186,8 @@ case class Top() extends Component {
       id_stage.io.input.br_flush             := exe_stage.io.output.br_bus(32)
       id_stage.io.input.if_to_id_valid       := if_stage.io.output.if_to_id_valid
       id_stage.io.input.id_slot1_valid := if_stage.io.output.id_slot1_valid
+      id_stage.io.input.id_slot2_valid := if_stage.io.output.id_slot2_valid
+      id_stage.io.input.id_slot3_valid := if_stage.io.output.id_slot3_valid
       id_stage.io.input.id_btb_target := if_stage.io.output.id_btb_target
       id_stage.io.input.id_btb_index := if_stage.io.output.id_btb_index
       id_stage.io.input.id_btb_taken := if_stage.io.output.id_btb_taken
@@ -177,6 +203,18 @@ case class Top() extends Component {
       id_stage.io.input.id1_excp := if_stage.io.output.id1_excp
       id_stage.io.input.id1_inst := if_stage.io.output.id1_inst
       id_stage.io.input.id1_pc := if_stage.io.output.id1_pc
+      id_stage.io.input.id2_inst := if_stage.io.output.id2_inst
+      id_stage.io.input.id2_pc := if_stage.io.output.id2_pc
+      id_stage.io.input.id2_btb_target := if_stage.io.output.id2_btb_target
+      id_stage.io.input.id2_btb_index := if_stage.io.output.id2_btb_index
+      id_stage.io.input.id2_btb_taken := if_stage.io.output.id2_btb_taken
+      id_stage.io.input.id2_btb_en := if_stage.io.output.id2_btb_en
+      id_stage.io.input.id3_inst := if_stage.io.output.id3_inst
+      id_stage.io.input.id3_pc := if_stage.io.output.id3_pc
+      id_stage.io.input.id3_btb_target := if_stage.io.output.id3_btb_target
+      id_stage.io.input.id3_btb_index := if_stage.io.output.id3_btb_index
+      id_stage.io.input.id3_btb_taken := if_stage.io.output.id3_btb_taken
+      id_stage.io.input.id3_btb_en := if_stage.io.output.id3_btb_en
       id_stage.io.input.exe_to_id_forward_bus := exe_stage.io.output.exe_to_id_forward_bus
       id_stage.io.input.mem_to_id_forward_bus := mem_stage.io.output.mem_to_id_forward_bus
       id_stage.io.input.exe_slot1_to_id_forward_bus := exe_stage.io.output.exe_slot1_to_id_forward_bus
@@ -185,6 +223,12 @@ case class Top() extends Component {
       id_stage.io.input.mem2_to_id_forward_bus := mem_stage.io.output.mem2_to_id_forward_bus
       id_stage.io.input.mem2_slot1_to_id_forward_bus := mem_stage.io.output.mem2_slot1_to_id_forward_bus
       id_stage.io.input.exe_slot2_to_id_forward_bus := exe_stage.io.output.exe_slot2_to_id_forward_bus
+      id_stage.io.input.exe_group_b2_to_id_forward_bus := exe_stage.io.output.exe_group_b2_to_id_forward_bus
+      id_stage.io.input.exe_group_b3_to_id_forward_bus := exe_stage.io.output.exe_group_b3_to_id_forward_bus
+      id_stage.io.input.mem_group_b2_to_id_forward_bus := mem_stage.io.output.mem_group_b2_to_id_forward_bus
+      id_stage.io.input.mem_group_b3_to_id_forward_bus := mem_stage.io.output.mem_group_b3_to_id_forward_bus
+      id_stage.io.input.mem2_group_b2_to_id_forward_bus := mem_stage.io.output.mem2_group_b2_to_id_forward_bus
+      id_stage.io.input.mem2_group_b3_to_id_forward_bus := mem_stage.io.output.mem2_group_b3_to_id_forward_bus
       id_stage.io.input.exe_slot2_to_rf_bus         := exe_stage.io.output.exe_slot2_to_rf_bus
       id_stage.io.input.exe_slot2_busy              := exe_stage.io.output.exe_slot2_busy
       id_stage.io.input.excp_flush           := wb_stage.io.output.excp_flush
@@ -211,12 +255,15 @@ case class Top() extends Component {
       id_stage.io.input.reg_num              := io.input.reg_num
       id_stage.io.input.wb_to_rf_bus         := wb_stage.io.output.wb_to_rf_bus
       id_stage.io.input.wb_to_rf_bus2        := wb_stage.io.output.wb_to_rf_bus2
+      id_stage.io.input.wb_to_rf_bus3        := wb_stage.io.output.wb_to_rf_bus3
+      id_stage.io.input.wb_to_rf_bus4        := wb_stage.io.output.wb_to_rf_bus4
 
     }
 
     // ------------------------------------------------------------------ EX
     val exeStageConnect = new Area {
       exe_stage.io.input.id_to_exe_valid := id_stage.io.output.id_to_exe_valid
+      exe_stage.io.input.issue_packet := id_stage.io.output.packet
       exe_stage.io.input.exe_btb_target := id_stage.io.output.exe_btb_target
       exe_stage.io.input.exe_btb_index := id_stage.io.output.exe_btb_index
       exe_stage.io.input.exe_btb_taken := id_stage.io.output.exe_btb_taken
@@ -299,7 +346,7 @@ case class Top() extends Component {
       exe_stage.io.input.idle_flush     := wb_stage.io.output.idle_flush
       exe_stage.io.input.icache_unbusy  := icache.io.output.icache_unbusy
       exe_stage.io.input.dcache_empty   := dcacheSystemEmpty
-      exe_stage.io.input.data_addr_ok   := dcache_request_queue.io.output.enqueueReady
+      exe_stage.io.input.data_addr_ok   := dcache_l0_request_queue.io.output.enqueueReady
       exe_stage.io.input.csr_vppn       := u_csr.io.output.vppn_out
       exe_stage.io.input.mem_wr_tlbehi   := mem_stage.io.output.mem_wr_tlbehi
       exe_stage.io.input.mem_flush       := mem_stage.io.output.mem_flush
@@ -310,6 +357,7 @@ case class Top() extends Component {
     val memConnect = new Area {
       mem_stage.io.input.mem_to_wb_ready     := wb_stage.io.output.mem_to_wb_ready
       mem_stage.io.input.exe_to_mem_valid      := exe_stage.io.output.exe_to_mem_valid
+      mem_stage.io.input.mem_packet := exe_stage.io.output.packet
       mem_stage.io.input.mem_csr_data := exe_stage.io.output.mem_csr_data
       mem_stage.io.input.mem_csr_rstat_en := exe_stage.io.output.mem_csr_rstat_en
       mem_stage.io.input.mem_st_data := exe_stage.io.output.mem_st_data
@@ -376,6 +424,18 @@ case class Top() extends Component {
       mem_stage.io.input.idle_flush          := wb_stage.io.output.idle_flush
       mem_stage.io.input.data_data_ok        := dcache.io.output.data_ok
       mem_stage.io.input.data_rdata          := dcache.io.output.rdata
+      mem_stage.io.input.data_translation_valid := dataTranslationValid
+      mem_stage.io.input.data_translation_lane := dataTranslationLane
+      mem_stage.io.input.data_translation_packet_id := dataTranslationPacketId
+      mem_stage.io.input.data_translation_vaddr := dataTranslationVaddr
+      mem_stage.io.input.data_translation_op := dataTranslationOp
+      mem_stage.io.input.data_translation_dcacop := dataTranslationDcacop
+      mem_stage.io.input.data_translation_cacop_mode := dataTranslationCacopMode
+      mem_stage.io.input.data_translation_preld := dataTranslationPreld
+      mem_stage.io.input.data_response_valid := dcache.io.output.data_ok &&
+        dcache_response_tag_queue.io.output.valid
+      mem_stage.io.input.data_response_lane := dcache_response_tag_queue.io.output.lane
+      mem_stage.io.input.data_response_packet_id := dcache_response_tag_queue.io.output.packetId
       mem_stage.io.input.csr_pg              := u_csr.io.output.pg_reg_out
       mem_stage.io.input.csr_da              := u_csr.io.output.da_reg_out
       mem_stage.io.input.csr_dmw0            := u_csr.io.output.dmw0_reg_out
@@ -399,6 +459,7 @@ case class Top() extends Component {
     // ------------------------------------------------------------------ WB
     val wbConnect = new Area {
       wb_stage.io.input.mem_to_wb_valid    := mem_stage.io.output.mem_to_wb_valid
+      wb_stage.io.input.wb_packet := mem_stage.io.output.packet
       wb_stage.io.input.wb_csr_data := mem_stage.io.output.wb_csr_data
       wb_stage.io.input.wb_csr_rstat_en := mem_stage.io.output.wb_csr_rstat_en
       wb_stage.io.input.wb_st_data := mem_stage.io.output.wb_st_data
@@ -492,19 +553,28 @@ case class Top() extends Component {
 
     // ---------------------------------------------------------- addr trans
     val addrTransConnect = new Area {
+      val queuedDataFetch = dcache_l0_request_queue.io.output.dequeueValid &&
+        dcache_l0_request_queue.io.input.dequeueReady
+      val selectedDataVaddr = Mux(queuedDataFetch,
+        dcache_l0_request_queue.io.output.request.vaddr, exe_stage.io.output.data_addr)
       // The MMU data request is sourced from EXE, while the MEM-stage mode
       // signals are already one instruction older.  Derive the translation
       // context from the EXE address so it can be captured with data_fetch.
       val dataPgMode = !u_csr.io.output.da_reg_out && u_csr.io.output.pg_reg_out
       val dataDmw0En = ((u_csr.io.output.dmw0_reg_out(0) && u_csr.io.output.plv_reg_out === B(0, 2 bits)) ||
         (u_csr.io.output.dmw0_reg_out(3) && u_csr.io.output.plv_reg_out === B(3, 2 bits))) &&
-        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw0_reg_out(31 downto 29)) && dataPgMode
+        (selectedDataVaddr(31 downto 29) === u_csr.io.output.dmw0_reg_out(31 downto 29)) && dataPgMode
       val dataDmw1En = ((u_csr.io.output.dmw1_reg_out(0) && u_csr.io.output.plv_reg_out === B(0, 2 bits)) ||
         (u_csr.io.output.dmw1_reg_out(3) && u_csr.io.output.plv_reg_out === B(3, 2 bits))) &&
-        (exe_stage.io.output.data_addr(31 downto 29) === u_csr.io.output.dmw1_reg_out(31 downto 29)) && dataPgMode
-      val dataCacopOpModeDi = (exe_stage.io.output.dcacop_op_en || exe_stage.io.output.icacop_op_en) &&
-        ((exe_stage.io.output.cacop_op_mode === B(0, 2 bits)) ||
-          (exe_stage.io.output.cacop_op_mode === B(1, 2 bits)))
+        (selectedDataVaddr(31 downto 29) === u_csr.io.output.dmw1_reg_out(31 downto 29)) && dataPgMode
+      val selectedDcacop = Mux(queuedDataFetch,
+        dcache_l0_request_queue.io.output.request.dcacop,
+        exe_stage.io.output.dcacop_op_en || exe_stage.io.output.icacop_op_en)
+      val selectedCacopMode = Mux(queuedDataFetch,
+        dcache_l0_request_queue.io.output.request.cacopMode,
+        exe_stage.io.output.cacop_op_mode)
+      val dataCacopOpModeDi = selectedDcacop &&
+        ((selectedCacopMode === B(0, 2 bits)) || (selectedCacopMode === B(1, 2 bits)))
 
       addr_trans.io.input.asid               := u_csr.io.output.asid_out
       addr_trans.io.input.inst_addr_trans_en := if_stage.io.output.inst_addr_trans_en
@@ -513,8 +583,10 @@ case class Top() extends Component {
       addr_trans.io.input.inst_vaddr         := if_stage.io.output.inst_tlb_addr
       addr_trans.io.input.inst_dmw0_en       := if_stage.io.output.dmw0_en
       addr_trans.io.input.inst_dmw1_en       := if_stage.io.output.dmw1_en
-      addr_trans.io.input.data_fetch         := exe_stage.io.output.data_fetch
-      addr_trans.io.input.data_vaddr         := exe_stage.io.output.data_addr
+      val controlDataFetch = exe_stage.io.output.icacop_op_en ||
+        (exe_stage.io.output.data_fetch && !exe_stage.io.output.data_request_valid_mask.orR)
+      addr_trans.io.input.data_fetch         := queuedDataFetch || controlDataFetch
+      addr_trans.io.input.data_vaddr         := selectedDataVaddr
       addr_trans.io.input.data_dmw0_en       := dataDmw0En
       addr_trans.io.input.data_dmw1_en       := dataDmw1En
       addr_trans.io.input.cacop_op_mode_di   := dataCacopOpModeDi
@@ -566,24 +638,54 @@ case class Top() extends Component {
 
     // -------------------------------------------------------------- dcache
     val dcacheConnect = new Area {
-      dcache_request_queue.io.input.valid := exe_stage.io.output.data_valid ||
-                                             exe_stage.io.output.dcacop_op_en ||
-                                             exe_stage.io.output.preld_en
-      dcache_request_queue.io.input.op := exe_stage.io.output.data_op
-      dcache_request_queue.io.input.size := exe_stage.io.output.data_size
-      dcache_request_queue.io.input.index := addr_trans.io.output.data_index
-      dcache_request_queue.io.input.offset := addr_trans.io.output.data_offset
-      dcache_request_queue.io.input.vaddr := exe_stage.io.output.data_addr
-      dcache_request_queue.io.input.wstrb := exe_stage.io.output.data_wstrb
-      dcache_request_queue.io.input.wdata := exe_stage.io.output.data_wdata
-      dcache_request_queue.io.input.dcacop := exe_stage.io.output.dcacop_op_en
-      dcache_request_queue.io.input.cacopMode := exe_stage.io.output.cacop_op_mode
-      dcache_request_queue.io.input.preld := exe_stage.io.output.preld_en
+      // A redirecting EXE branch is younger than every request already in L0.
+      // Its canceled same-packet successor is removed by EXE's request mask.
+      val l0Flush = wb_stage.io.output.excp_flush || wb_stage.io.output.ertn_flush ||
+        wb_stage.io.output.refetch_flush || wb_stage.io.output.icacop_flush ||
+        wb_stage.io.output.idle_flush || mem_stage.io.output.mem_flush
+      val blockYoungerRequest = dcache_l0_request_queue.io.output.request.hasOlder &&
+        mem_stage.io.output.tlb_excp_cancel_req
+      dcache_l0_request_queue.io.input.flush := l0Flush
+      dcache_l0_request_queue.io.input.packetValid :=
+        exe_stage.io.output.data_request_valid_mask.orR
+      dcache_l0_request_queue.io.input.validMask := exe_stage.io.output.data_request_valid_mask
+      dcache_l0_request_queue.io.input.requests := exe_stage.io.output.data_requests
+      dcache_l0_request_queue.io.input.dequeueReady :=
+        dcache_request_queue.io.output.enqueueReady && !blockYoungerRequest
+
+      val l0DequeueFire = dcache_l0_request_queue.io.output.dequeueValid &&
+        dcache_l0_request_queue.io.input.dequeueReady
+      dcache_request_queue.io.input.valid := dcache_l0_request_queue.io.output.dequeueValid &&
+        !blockYoungerRequest
+      dcache_request_queue.io.input.lane := dcache_l0_request_queue.io.output.request.lane
+      dcache_request_queue.io.input.packetId := dcache_l0_request_queue.io.output.request.packetId
+      dcache_request_queue.io.input.op := dcache_l0_request_queue.io.output.request.op
+      dcache_request_queue.io.input.size := dcache_l0_request_queue.io.output.request.size
+      dcache_request_queue.io.input.index := dcache_l0_request_queue.io.output.request.vaddr(
+        CacheConfig.OffsetWidth + CacheConfig.IndexWidth - 1 downto CacheConfig.OffsetWidth)
+      dcache_request_queue.io.input.offset := dcache_l0_request_queue.io.output.request.vaddr(3 downto 0)
+      dcache_request_queue.io.input.vaddr := dcache_l0_request_queue.io.output.request.vaddr
+      dcache_request_queue.io.input.wstrb := dcache_l0_request_queue.io.output.request.wstrb
+      dcache_request_queue.io.input.wdata := dcache_l0_request_queue.io.output.request.wdata
+      dcache_request_queue.io.input.dcacop := dcache_l0_request_queue.io.output.request.dcacop
+      dcache_request_queue.io.input.cacopMode := dcache_l0_request_queue.io.output.request.cacopMode
+      dcache_request_queue.io.input.preld := dcache_l0_request_queue.io.output.request.preld
       dcache_request_queue.io.input.translationTag := addr_trans.io.output.data_tag
       dcache_request_queue.io.input.translationUncache := mem_stage.io.output.data_uncache_en
       dcache_request_queue.io.input.translationTlbCancel := mem_stage.io.output.tlb_excp_cancel_req
       dcache_request_queue.io.input.translationScCancel := mem_stage.io.output.sc_cancel_req
       dcache_request_queue.io.input.dequeueReady := dcache.io.output.addr_ok
+
+      dataTranslationValid := l0DequeueFire
+      when(l0DequeueFire) {
+        dataTranslationLane := dcache_l0_request_queue.io.output.request.lane
+        dataTranslationPacketId := dcache_l0_request_queue.io.output.request.packetId
+        dataTranslationVaddr := dcache_l0_request_queue.io.output.request.vaddr
+        dataTranslationOp := dcache_l0_request_queue.io.output.request.op
+        dataTranslationDcacop := dcache_l0_request_queue.io.output.request.dcacop
+        dataTranslationCacopMode := dcache_l0_request_queue.io.output.request.cacopMode
+        dataTranslationPreld := dcache_l0_request_queue.io.output.request.preld
+      }
 
       dcache.io.input.valid               := dcache_request_queue.io.output.dequeueValid &&
                                              !dcache_request_queue.io.output.dcacop &&
@@ -611,12 +713,22 @@ case class Top() extends Component {
       dcache.io.input.ret_data            := axi_bridge.io.output.data_ret_data
       dcache.io.input.wr_rdy              := axi_bridge.io.output.data_wr_rdy
 
+      val dcacheDemandAccept = dcache_request_queue.io.output.dequeueValid &&
+        dcache.io.output.addr_ok && !dcache_request_queue.io.output.dcacop &&
+        !dcache_request_queue.io.output.preld
+      dcache_response_tag_queue.io.input.enqueue := dcacheDemandAccept
+      dcache_response_tag_queue.io.input.lane := dcache_request_queue.io.output.lane
+      dcache_response_tag_queue.io.input.packetId := dcache_request_queue.io.output.packetId
+      dcache_response_tag_queue.io.input.dequeue := dcache.io.output.data_ok
+
     }
 
     // ----------------------------------------------------------------- btb
     val btbConnect = new Area {
       btb.io.input.fetch_pc      := if_stage.io.output.fetch_pc
       btb.io.input.fetch_pc1     := (if_stage.io.output.fetch_pc.asUInt + U(4, 32 bits)).asBits
+      btb.io.input.fetch_pc2     := (if_stage.io.output.fetch_pc.asUInt + U(8, 32 bits)).asBits
+      btb.io.input.fetch_pc3     := (if_stage.io.output.fetch_pc.asUInt + U(12, 32 bits)).asBits
       btb.io.input.fetch_en      := if_stage.io.output.fetch_en
       btb.io.input.operate_en    := exe_stage.io.output.btb_operate_en
       btb.io.input.operate_pc    := exe_stage.io.output.btb_operate_pc
@@ -675,6 +787,11 @@ case class Top() extends Component {
       val cmt_st_paddr     = Reg(Bits(32 bits)) init (0)
       val cmt_st_vaddr     = Reg(Bits(32 bits)) init (0)
       val cmt_st_data      = Reg(Bits(32 bits)) init (0)
+      val cmt_lane_ld_en   = Vec.fill(4)(Reg(Bits(8 bits)) init 0)
+      val cmt_lane_st_en   = Vec.fill(4)(Reg(Bits(8 bits)) init 0)
+      val cmt_lane_paddr   = Vec.fill(4)(Reg(Bits(32 bits)) init 0)
+      val cmt_lane_vaddr   = Vec.fill(4)(Reg(Bits(32 bits)) init 0)
+      val cmt_lane_st_data = Vec.fill(4)(Reg(Bits(32 bits)) init 0)
       val cmt_csr_rstat_en = Reg(Bool()) init (False)
       val cmt_csr_data     = Reg(Bits(32 bits)) init (0)
       val cmt_wen          = Reg(Bool()) init (False)
@@ -688,6 +805,18 @@ case class Top() extends Component {
       val cmt1_wdata       = Reg(Bits(32 bits)) init (0)
       val cmt1_pc          = Reg(Bits(32 bits)) init (0)
       val cmt1_inst        = Reg(Bits(32 bits)) init (0)
+      val cmt2_valid       = Reg(Bool()) init (False)
+      val cmt2_wen         = Reg(Bool()) init (False)
+      val cmt2_wdest       = Reg(Bits(8 bits)) init (0)
+      val cmt2_wdata       = Reg(Bits(32 bits)) init (0)
+      val cmt2_pc          = Reg(Bits(32 bits)) init (0)
+      val cmt2_inst        = Reg(Bits(32 bits)) init (0)
+      val cmt3_valid       = Reg(Bool()) init (False)
+      val cmt3_wen         = Reg(Bool()) init (False)
+      val cmt3_wdest       = Reg(Bits(8 bits)) init (0)
+      val cmt3_wdata       = Reg(Bits(32 bits)) init (0)
+      val cmt3_pc          = Reg(Bits(32 bits)) init (0)
+      val cmt3_inst        = Reg(Bits(32 bits)) init (0)
       val cmt_excp_flush   = Reg(Bool()) init (False)
       val cmt_excp_pc      = Reg(Bits(32 bits)) init (0)
       val cmt_excp_inst    = Reg(Bits(32 bits)) init (0)
@@ -713,6 +842,20 @@ case class Top() extends Component {
           cmt_st_paddr     := wb_stage.io.output.wb_st_paddr_diff
           cmt_st_vaddr     := wb_stage.io.output.wb_st_vaddr_diff
           cmt_st_data      := wb_stage.io.output.wb_st_data_diff
+          for (lane <- 0 until 4) {
+            val laneCommitValid = if (lane == 0) wb_stage.io.output.real_valid
+              else if (lane == 1) wb_stage.io.output.real_valid2
+              else if (lane == 2) wb_stage.io.output.real_valid3
+              else wb_stage.io.output.real_valid4
+            val committedLane = wb_stage.io.output.packet.lanes(lane)
+            cmt_lane_ld_en(lane) := Mux(laneCommitValid,
+              committedLane.instLdEn, B(0, 8 bits))
+            cmt_lane_st_en(lane) := Mux(laneCommitValid,
+              committedLane.instStEn, B(0, 8 bits))
+            cmt_lane_paddr(lane) := committedLane.memPaddr
+            cmt_lane_vaddr(lane) := committedLane.memAddr
+            cmt_lane_st_data(lane) := committedLane.memData
+          }
           cmt_csr_rstat_en := wb_stage.io.output.wb_csr_rstat_en_diff
           cmt_csr_data     := wb_stage.io.output.wb_csr_data_diff
           cmt_wen          := wb_stage.io.output.debug_wb_rf_wen.orR
@@ -726,6 +869,18 @@ case class Top() extends Component {
           cmt1_wdata       := wb_stage.io.output.debug1_wb_rf_wdata
           cmt1_pc          := wb_stage.io.output.debug1_wb_pc
           cmt1_inst        := wb_stage.io.output.debug1_wb_inst
+          cmt2_valid       := wb_stage.io.output.real_valid3
+          cmt2_wen         := wb_stage.io.output.wb_to_rf_bus3(37)
+          cmt2_wdest       := B(0, 3 bits) ## wb_stage.io.output.wb_to_rf_bus3(36 downto 32)
+          cmt2_wdata       := wb_stage.io.output.wb_to_rf_bus3(31 downto 0)
+          cmt2_pc          := wb_stage.io.output.packet.lanes(2).pc
+          cmt2_inst        := wb_stage.io.output.packet.lanes(2).inst
+          cmt3_valid       := wb_stage.io.output.real_valid4
+          cmt3_wen         := wb_stage.io.output.wb_to_rf_bus4(37)
+          cmt3_wdest       := B(0, 3 bits) ## wb_stage.io.output.wb_to_rf_bus4(36 downto 32)
+          cmt3_wdata       := wb_stage.io.output.wb_to_rf_bus4(31 downto 0)
+          cmt3_pc          := wb_stage.io.output.packet.lanes(3).pc
+          cmt3_inst        := wb_stage.io.output.packet.lanes(3).inst
           cmt_excp_flush   := wb_stage.io.output.excp_flush
           cmt_excp_pc      := wb_stage.io.output.excp_pc_diff
           cmt_excp_inst    := wb_stage.io.output.excp_inst_diff
@@ -783,6 +938,46 @@ case class Top() extends Component {
 
       }
 
+      val difftestInstrCommit2Connect = new Area {
+        val difftestInstrCommit2 = DifftestInstrCommit()
+        difftestInstrCommit2.io.input.clock          := io.input.aclk
+        difftestInstrCommit2.io.input.coreid         := B(0, 8 bits)
+        difftestInstrCommit2.io.input.index          := B(2, 8 bits)
+        difftestInstrCommit2.io.input.valid          := cmt2_valid
+        difftestInstrCommit2.io.input.pc             := B(0, 32 bits) ## cmt2_pc
+        difftestInstrCommit2.io.input.instr          := cmt2_inst
+        difftestInstrCommit2.io.input.skip           := False
+        difftestInstrCommit2.io.input.is_TLBFILL     := False
+        difftestInstrCommit2.io.input.TLBFILL_index  := B(0, 5 bits)
+        difftestInstrCommit2.io.input.is_CNTinst     := False
+        difftestInstrCommit2.io.input.timer_64_value := B(0, 64 bits)
+        difftestInstrCommit2.io.input.wen            := cmt2_wen
+        difftestInstrCommit2.io.input.wdest          := cmt2_wdest
+        difftestInstrCommit2.io.input.wdata          := B(0, 32 bits) ## cmt2_wdata
+        difftestInstrCommit2.io.input.csr_rstat      := False
+        difftestInstrCommit2.io.input.csr_data       := B(0, 32 bits)
+      }
+
+      val difftestInstrCommit3Connect = new Area {
+        val difftestInstrCommit3 = DifftestInstrCommit()
+        difftestInstrCommit3.io.input.clock          := io.input.aclk
+        difftestInstrCommit3.io.input.coreid         := B(0, 8 bits)
+        difftestInstrCommit3.io.input.index          := B(3, 8 bits)
+        difftestInstrCommit3.io.input.valid          := cmt3_valid
+        difftestInstrCommit3.io.input.pc             := B(0, 32 bits) ## cmt3_pc
+        difftestInstrCommit3.io.input.instr          := cmt3_inst
+        difftestInstrCommit3.io.input.skip           := False
+        difftestInstrCommit3.io.input.is_TLBFILL     := False
+        difftestInstrCommit3.io.input.TLBFILL_index  := B(0, 5 bits)
+        difftestInstrCommit3.io.input.is_CNTinst     := False
+        difftestInstrCommit3.io.input.timer_64_value := B(0, 64 bits)
+        difftestInstrCommit3.io.input.wen            := cmt3_wen
+        difftestInstrCommit3.io.input.wdest          := cmt3_wdest
+        difftestInstrCommit3.io.input.wdata          := B(0, 32 bits) ## cmt3_wdata
+        difftestInstrCommit3.io.input.csr_rstat      := False
+        difftestInstrCommit3.io.input.csr_data       := B(0, 32 bits)
+      }
+
       val difftestExcpEventConnect = new Area {
         val difftestExcpEvent = DifftestExcpEvent()
         difftestExcpEvent.io.input.clock         := io.input.aclk
@@ -811,37 +1006,51 @@ case class Top() extends Component {
       val difftestStoreEventConnect = new Area {
         val difftestStoreEvent0 = DifftestStoreEvent()
         val difftestStoreEvent1 = DifftestStoreEvent()
+        val difftestStoreEvent2 = DifftestStoreEvent()
+        val difftestStoreEvent3 = DifftestStoreEvent()
 
-        for (event <- Seq(difftestStoreEvent0, difftestStoreEvent1)) {
+        for ((event, lane) <- Seq(difftestStoreEvent0, difftestStoreEvent1,
+          difftestStoreEvent2, difftestStoreEvent3).zipWithIndex) {
           event.io.input.clock      := io.input.aclk
           event.io.input.coreid     := B(0, 8 bits)
-          event.io.input.storePAddr := B(0, 32 bits) ## cmt_st_paddr
-          event.io.input.storeVAddr := B(0, 32 bits) ## cmt_st_vaddr
-          event.io.input.storeData  := B(0, 32 bits) ## cmt_st_data
+          event.io.input.storePAddr := B(0, 32 bits) ## cmt_lane_paddr(lane)
+          event.io.input.storeVAddr := B(0, 32 bits) ## cmt_lane_vaddr(lane)
+          event.io.input.storeData  := B(0, 32 bits) ## cmt_lane_st_data(lane)
         }
 
         difftestStoreEvent0.io.input.index := B(0, 8 bits)
-        difftestStoreEvent0.io.input.valid := Mux(cmt_mem_index === B(0, 8 bits), cmt_inst_st_en, B(0, 8 bits))
+        difftestStoreEvent0.io.input.valid := cmt_lane_st_en(0)
         difftestStoreEvent1.io.input.index := B(1, 8 bits)
-        difftestStoreEvent1.io.input.valid := Mux(cmt_mem_index === B(1, 8 bits), cmt_inst_st_en, B(0, 8 bits))
+        difftestStoreEvent1.io.input.valid := cmt_lane_st_en(1)
+        difftestStoreEvent2.io.input.index := B(2, 8 bits)
+        difftestStoreEvent2.io.input.valid := cmt_lane_st_en(2)
+        difftestStoreEvent3.io.input.index := B(3, 8 bits)
+        difftestStoreEvent3.io.input.valid := cmt_lane_st_en(3)
 
       }
 
       val difftestLoadEventConnect = new Area {
         val difftestLoadEvent0 = DifftestLoadEvent()
         val difftestLoadEvent1 = DifftestLoadEvent()
+        val difftestLoadEvent2 = DifftestLoadEvent()
+        val difftestLoadEvent3 = DifftestLoadEvent()
 
-        for (event <- Seq(difftestLoadEvent0, difftestLoadEvent1)) {
+        for ((event, lane) <- Seq(difftestLoadEvent0, difftestLoadEvent1,
+          difftestLoadEvent2, difftestLoadEvent3).zipWithIndex) {
           event.io.input.clock := io.input.aclk
           event.io.input.coreid := B(0, 8 bits)
-          event.io.input.paddr  := B(0, 32 bits) ## cmt_ld_paddr
-          event.io.input.vaddr  := B(0, 32 bits) ## cmt_ld_vaddr
+          event.io.input.paddr  := B(0, 32 bits) ## cmt_lane_paddr(lane)
+          event.io.input.vaddr  := B(0, 32 bits) ## cmt_lane_vaddr(lane)
         }
 
         difftestLoadEvent0.io.input.index := B(0, 8 bits)
-        difftestLoadEvent0.io.input.valid := Mux(cmt_mem_index === B(0, 8 bits), cmt_inst_ld_en, B(0, 8 bits))
+        difftestLoadEvent0.io.input.valid := cmt_lane_ld_en(0)
         difftestLoadEvent1.io.input.index := B(1, 8 bits)
-        difftestLoadEvent1.io.input.valid := Mux(cmt_mem_index === B(1, 8 bits), cmt_inst_ld_en, B(0, 8 bits))
+        difftestLoadEvent1.io.input.valid := cmt_lane_ld_en(1)
+        difftestLoadEvent2.io.input.index := B(2, 8 bits)
+        difftestLoadEvent2.io.input.valid := cmt_lane_ld_en(2)
+        difftestLoadEvent3.io.input.index := B(3, 8 bits)
+        difftestLoadEvent3.io.input.valid := cmt_lane_ld_en(3)
 
       }
 

@@ -15,7 +15,16 @@ case class FetchRequestPayload() extends Bundle {
   val btb1Index = Bits(CpuDefs.BTB_INDEX_WD bits)
   val btb1Taken = Bool()
   val btb1En    = Bool()
+  val btb2Target = Bits(32 bits)
+  val btb2Index = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val btb2Taken = Bool()
+  val btb2En    = Bool()
+  val btb3Target = Bits(32 bits)
+  val btb3Index = Bits(CpuDefs.BTB_INDEX_WD bits)
+  val btb3Taken = Bool()
+  val btb3En    = Bool()
   val fetchTwo = Bool()
+  val fetchCount = UInt(3 bits)
 }
 
 case class PipelinedIfStage() extends Component {
@@ -42,6 +51,10 @@ case class PipelinedIfStage() extends Component {
       val inst_rdata = in Bits(32 bits)
       val inst_rdata_next = in Bits(32 bits)
       val inst_rdata_next_valid = in Bool()
+      val inst_rdata_next2 = in Bits(32 bits)
+      val inst_rdata_next2_valid = in Bool()
+      val inst_rdata_next3 = in Bits(32 bits)
+      val inst_rdata_next3_valid = in Bool()
       val csr_pg = in Bool()
       val csr_da = in Bool()
       val csr_dmw0 = in Bits(32 bits)
@@ -57,6 +70,14 @@ case class PipelinedIfStage() extends Component {
       val btb1_taken = in Bool()
       val btb1_en = in Bool()
       val btb1_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
+      val btb2_ret_pc = in Bits(32 bits)
+      val btb2_taken = in Bool()
+      val btb2_en = in Bool()
+      val btb2_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
+      val btb3_ret_pc = in Bits(32 bits)
+      val btb3_taken = in Bool()
+      val btb3_en = in Bool()
+      val btb3_index = in Bits(CpuDefs.BTB_INDEX_WD bits)
       val inst_tlb_valid = in Bool()
       val inst_tlb_found = in Bool()
       val inst_tlb_v = in Bool()
@@ -67,6 +88,8 @@ case class PipelinedIfStage() extends Component {
     val output = new Bundle {
       val if_to_id_valid = out Bool()
       val id_slot1_valid = out Bool()
+      val id_slot2_valid = out Bool()
+      val id_slot3_valid = out Bool()
       val id_btb_target = out Bits(32 bits)
       val id_btb_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
       val id_btb_taken = out Bool()
@@ -82,6 +105,18 @@ case class PipelinedIfStage() extends Component {
       val id1_excp = out Bool()
       val id1_inst = out Bits(32 bits)
       val id1_pc = out Bits(32 bits)
+      val id2_inst = out Bits(32 bits)
+      val id2_pc = out Bits(32 bits)
+      val id2_btb_target = out Bits(32 bits)
+      val id2_btb_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
+      val id2_btb_taken = out Bool()
+      val id2_btb_en = out Bool()
+      val id3_inst = out Bits(32 bits)
+      val id3_pc = out Bits(32 bits)
+      val id3_btb_target = out Bits(32 bits)
+      val id3_btb_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
+      val id3_btb_taken = out Bool()
+      val id3_btb_en = out Bool()
       val inst_valid = out Bool()
       val inst_uncache_en = out Bool()
       val tlb_excp_cancel_req = out Bool()
@@ -152,20 +187,29 @@ case class PipelinedIfStage() extends Component {
   // Direct/DMW uncache is known when the request is issued and remains a
   // conservative single-word fetch. TLB cacheability arrives later, so the
   // frontend speculates two words and repairs only a translated MAT=0 response.
-  val resultFetchTwo = predictionValid &&
-    !predictionBasePc(3 downto 2).andR && !resultDirectUncache
+  val resultLineWords = U(4, 3 bits) - predictionBasePc(3 downto 2).asUInt.resize(3)
+  val resultFetchCount = Mux(predictionValid && !resultDirectUncache,
+    resultLineWords, U(1, 3 bits))
+  val resultFetchTwo = resultFetchCount >= U(2, 3 bits)
   val fallThroughPc4 = (predictionBasePc.asUInt + U(4, 32 bits)).asBits
   val fallThroughPc8 = (predictionBasePc.asUInt + U(8, 32 bits)).asBits
+  val fallThroughWide = (predictionBasePc.asUInt +
+    (resultFetchCount.resize(32) << 2).resize(32)).asBits
   fallThroughPc4.addAttribute("keep", "true")
   fallThroughPc8.addAttribute("keep", "true")
   val candidateFromStored = storedCandidateValid
 
   def buildPredictedPc(): Bits = {
-    val predictedFallThroughPc = Mux(resultFetchTwo, fallThroughPc8, fallThroughPc4)
+    val predictedFallThroughPc = Mux(resultFetchCount > U(2, 3 bits),
+      fallThroughWide, Mux(resultFetchTwo, fallThroughPc8, fallThroughPc4))
     Mux(io.input.btb_en && io.input.btb_taken,
       io.input.btb_ret_pc,
       Mux(resultFetchTwo && io.input.btb1_en && io.input.btb1_taken,
-        io.input.btb1_ret_pc, predictedFallThroughPc))
+        io.input.btb1_ret_pc,
+        Mux(resultFetchCount >= U(3, 3 bits) && io.input.btb2_en && io.input.btb2_taken,
+          io.input.btb2_ret_pc,
+          Mux(resultFetchCount >= U(4, 3 bits) && io.input.btb3_en && io.input.btb3_taken,
+            io.input.btb3_ret_pc, predictedFallThroughPc))))
   }
 
   def buildCandidatePc(): Bits = Mux(candidateFromStored, storedCandidatePc, buildPredictedPc())
@@ -231,11 +275,26 @@ case class PipelinedIfStage() extends Component {
   val requestPop = requestPopEligible && !externalFlush
   val responseHasSecond = requestHead.fetchTwo && io.input.inst_rdata_next_valid &&
     !requestHead.btbTaken && !requestHead.synthetic && !requestHead.excp
-  // Cache misses can acknowledge the requested beat before the following word
-  // is available. Repair only that rare fetch-width mismatch.
-  val repairCandidate = requestPopEligible && requestHead.fetchTwo &&
-    !io.input.inst_rdata_next_valid && !requestHead.btbTaken &&
+  val responseHasThird = requestHead.fetchCount >= U(3, 3 bits) && responseHasSecond &&
+    io.input.inst_rdata_next2_valid && !requestHead.btb1Taken
+  val responseHasFourth = requestHead.fetchCount >= U(4, 3 bits) && responseHasThird &&
+    io.input.inst_rdata_next3_valid && !requestHead.btb2Taken
+  val responseWordCount = UInt(3 bits)
+  responseWordCount := U(1, 3 bits)
+  when(responseHasFourth) {
+    responseWordCount := U(4, 3 bits)
+  } elsewhen(responseHasThird) {
+    responseWordCount := U(3, 3 bits)
+  } elsewhen(responseHasSecond) {
+    responseWordCount := U(2, 3 bits)
+  }
+  // Cache misses can acknowledge the requested beat before every requested
+  // word is available. Restart at the first missing word in that rare case.
+  val repairCandidate = requestPopEligible &&
+    (responseWordCount < requestHead.fetchCount) && !requestHead.btbTaken &&
     !requestHead.synthetic && !requestHead.excp
+  val repairPc = (requestHead.pc.asUInt +
+    (responseWordCount.resize(32) << 2).resize(32)).asBits
   fetchRepair := repairCandidate && !externalFlush
 
   // Top already ORs every external flush into ICache. Exporting the ungated
@@ -244,6 +303,8 @@ case class PipelinedIfStage() extends Component {
 
   val incomingResponse = IfToIdPayload()
   incomingResponse.id_slot1_valid := responseHasSecond
+  incomingResponse.id_slot2_valid := responseHasThird
+  incomingResponse.id_slot3_valid := responseHasFourth
   incomingResponse.id_btb_target := requestHead.btbTarget
   incomingResponse.id_btb_index := requestHead.btbIndex
   incomingResponse.id_btb_taken := requestHead.btbTaken
@@ -259,6 +320,18 @@ case class PipelinedIfStage() extends Component {
   incomingResponse.id1_excp := False
   incomingResponse.id1_inst := io.input.inst_rdata_next
   incomingResponse.id1_pc := (requestHead.pc.asUInt + U(4, 32 bits)).asBits
+  incomingResponse.id2_inst := io.input.inst_rdata_next2
+  incomingResponse.id2_pc := (requestHead.pc.asUInt + U(8, 32 bits)).asBits
+  incomingResponse.id2_btb_target := requestHead.btb2Target
+  incomingResponse.id2_btb_index := requestHead.btb2Index
+  incomingResponse.id2_btb_taken := requestHead.btb2Taken
+  incomingResponse.id2_btb_en := requestHead.btb2En
+  incomingResponse.id3_inst := io.input.inst_rdata_next3
+  incomingResponse.id3_pc := (requestHead.pc.asUInt + U(12, 32 bits)).asBits
+  incomingResponse.id3_btb_target := requestHead.btb3Target
+  incomingResponse.id3_btb_index := requestHead.btb3Index
+  incomingResponse.id3_btb_taken := requestHead.btb3Taken
+  incomingResponse.id3_btb_en := requestHead.btb3En
 
   val responseHead = IfToIdPayload()
   responseHead := responses(0)
@@ -303,7 +376,16 @@ case class PipelinedIfStage() extends Component {
       requests(requestWritePtr).btb1Index := B(0, CpuDefs.BTB_INDEX_WD bits)
       requests(requestWritePtr).btb1Taken := False
       requests(requestWritePtr).btb1En := False
+      requests(requestWritePtr).btb2Target := B(0, 32 bits)
+      requests(requestWritePtr).btb2Index := B(0, CpuDefs.BTB_INDEX_WD bits)
+      requests(requestWritePtr).btb2Taken := False
+      requests(requestWritePtr).btb2En := False
+      requests(requestWritePtr).btb3Target := B(0, 32 bits)
+      requests(requestWritePtr).btb3Index := B(0, CpuDefs.BTB_INDEX_WD bits)
+      requests(requestWritePtr).btb3Taken := False
+      requests(requestWritePtr).btb3En := False
       requests(requestWritePtr).fetchTwo := False
+      requests(requestWritePtr).fetchCount := U(1, 3 bits)
       requestWritePtr := requestWritePtr + 1
     }
 
@@ -316,7 +398,20 @@ case class PipelinedIfStage() extends Component {
       requests(resultWritePtr).btb1Index := io.input.btb1_index
       requests(resultWritePtr).btb1Taken := io.input.btb1_taken
       requests(resultWritePtr).btb1En := io.input.btb1_en
-      requests(resultWritePtr).fetchTwo := resultFetchTwo
+      requests(resultWritePtr).btb2Target := io.input.btb2_ret_pc
+      requests(resultWritePtr).btb2Index := io.input.btb2_index
+      requests(resultWritePtr).btb2Taken := io.input.btb2_taken
+      requests(resultWritePtr).btb2En := io.input.btb2_en
+      requests(resultWritePtr).btb3Target := io.input.btb3_ret_pc
+      requests(resultWritePtr).btb3Index := io.input.btb3_index
+      requests(resultWritePtr).btb3Taken := io.input.btb3_taken
+      requests(resultWritePtr).btb3En := io.input.btb3_en
+      val predictedFetchCount = Mux(io.input.btb_en && io.input.btb_taken,
+        U(1, 3 bits), Mux(resultFetchTwo && io.input.btb1_en && io.input.btb1_taken,
+          U(2, 3 bits), Mux(resultFetchCount >= U(3, 3 bits) &&
+            io.input.btb2_en && io.input.btb2_taken, U(3, 3 bits), resultFetchCount)))
+      requests(resultWritePtr).fetchTwo := predictedFetchCount >= U(2, 3 bits)
+      requests(resultWritePtr).fetchCount := predictedFetchCount
       requests(resultWritePtr).excp := resultTlbExcp
       requests(resultWritePtr).excpNum := resultTlbExcpNum
     }
@@ -358,7 +453,7 @@ case class PipelinedIfStage() extends Component {
     predictionValid := False
     frontendLock := False
   } elsewhen(fetchRepair) {
-    storedCandidatePc := (requestHead.pc.asUInt + U(4, 32 bits)).asBits
+    storedCandidatePc := repairPc
     storedCandidateValid := True
     predictionValid := False
     frontendLock := False
@@ -400,6 +495,8 @@ case class PipelinedIfStage() extends Component {
 
   io.output.if_to_id_valid := storedResponseValid || directResponseValid
   io.output.id_slot1_valid := visibleResponse.id_slot1_valid
+  io.output.id_slot2_valid := visibleResponse.id_slot2_valid
+  io.output.id_slot3_valid := visibleResponse.id_slot3_valid
   io.output.id_btb_target := visibleResponse.id_btb_target
   io.output.id_btb_index := visibleResponse.id_btb_index
   io.output.id_btb_taken := visibleResponse.id_btb_taken
@@ -415,6 +512,18 @@ case class PipelinedIfStage() extends Component {
   io.output.id1_excp := visibleResponse.id1_excp
   io.output.id1_inst := visibleResponse.id1_inst
   io.output.id1_pc := visibleResponse.id1_pc
+  io.output.id2_inst := visibleResponse.id2_inst
+  io.output.id2_pc := visibleResponse.id2_pc
+  io.output.id2_btb_target := visibleResponse.id2_btb_target
+  io.output.id2_btb_index := visibleResponse.id2_btb_index
+  io.output.id2_btb_taken := visibleResponse.id2_btb_taken
+  io.output.id2_btb_en := visibleResponse.id2_btb_en
+  io.output.id3_inst := visibleResponse.id3_inst
+  io.output.id3_pc := visibleResponse.id3_pc
+  io.output.id3_btb_target := visibleResponse.id3_btb_target
+  io.output.id3_btb_index := visibleResponse.id3_btb_index
+  io.output.id3_btb_taken := visibleResponse.id3_btb_taken
+  io.output.id3_btb_en := visibleResponse.id3_btb_en
 
   io.output.inst_valid := cacheIssueValid
   io.output.inst_uncache_en := resultTranslationUncacheForIcache

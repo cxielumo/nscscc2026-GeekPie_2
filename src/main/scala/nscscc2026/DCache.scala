@@ -2,6 +2,22 @@ package nscscc2026
 
 import spinal.core._
 
+case class DCacheBufferedRequest() extends Bundle {
+  val op = Bool()
+  val preld = Bool()
+  val size = Bits(3 bits)
+  val index = Bits(CacheConfig.IndexWidth bits)
+  val tag = Bits(CacheConfig.TagWidth bits)
+  val offset = Bits(4 bits)
+  val wstrb = Bits(4 bits)
+  val wdata = Bits(32 bits)
+  val uncache = Bool()
+  val dcacop = Bool()
+  val cacopMode = Bits(2 bits)
+  val tlbCancel = Bool()
+  val scCancel = Bool()
+  val translationStored = Bool()
+}
 
 case class DCache() extends Component {
   setDefinitionName("dcache")
@@ -55,45 +71,40 @@ case class DCache() extends Component {
 
   val way_d_reg = Vec.fill(CacheConfig.Sets)(Reg(Bits(CacheConfig.Ways bits)))
 
-  val request_uncache_en           = Bool()
-  val request_buffer_op            = Reg(Bool()) init (False)
-  val request_buffer_preld         = Reg(Bool()) init (False)
-  val request_buffer_size          = Reg(Bits(3 bits)) init (0)
-  val request_buffer_index         = Reg(Bits(CacheConfig.IndexWidth bits)) init (0)
-  val request_buffer_tag           = Reg(Bits(CacheConfig.TagWidth bits)) init (0)
-  val request_buffer_offset        = Reg(Bits(4 bits)) init (0)
-  val request_buffer_wstrb         = Reg(Bits(4 bits)) init (0)
-  val request_buffer_wdata         = Reg(Bits(32 bits)) init (0)
-  val request_buffer_uncache_en    = Reg(Bool()) init (False)
-  val request_buffer_dcacop        = Reg(Bool()) init (False)
-  val request_buffer_cacop_op_mode = Reg(Bits(2 bits)) init (0)
-  val request_buffer_tlb_cancel    = Reg(Bool()) init False
-  val request_buffer_sc_cancel     = Reg(Bool()) init False
-  val request_buffer_translation_stored = Reg(Bool()) init False
+  val request_uncache_en = Bool()
 
-  // Elastic request skid entry.  The DTLB result arrives one cycle after the
-  // virtual request and is retained here until the SRAM lookup can be replayed.
-  val pending_valid         = Reg(Bool()) init False
-  val pending_op            = Reg(Bool()) init False
-  val pending_preld         = Reg(Bool()) init False
-  val pending_size          = Reg(Bits(3 bits)) init 0
-  val pending_index         = Reg(Bits(CacheConfig.IndexWidth bits)) init 0
-  val pending_tag           = Reg(Bits(CacheConfig.TagWidth bits)) init 0
-  val pending_offset        = Reg(Bits(4 bits)) init 0
-  val pending_wstrb         = Reg(Bits(4 bits)) init 0
-  val pending_wdata         = Reg(Bits(32 bits)) init 0
-  val pending_uncache_en    = Reg(Bool()) init False
-  val pending_dcacop        = Reg(Bool()) init False
-  val pending_cacop_op_mode = Reg(Bits(2 bits)) init 0
-  val pending_tlb_cancel    = Reg(Bool()) init False
-  val pending_sc_cancel     = Reg(Bool()) init False
-  val pending_late_tag          = Reg(Bits(CacheConfig.TagWidth bits)) init 0
-  val pending_late_uncache_en   = Reg(Bool()) init False
-  val pending_late_tlb_cancel   = Reg(Bool()) init False
-  val pending_late_sc_cancel    = Reg(Bool()) init False
+  // Ping-pong request storage. While one bank owns the active lookup, the
+  // other bank samples the next request. A hit advances only this pointer;
+  // miss/refill keeps the active bank frozen until the request completes.
+  val requestBanks = Vec.fill(2)(Reg(DCacheBufferedRequest()).initZero())
+  val activeRequestBank = Reg(Bool()) init False
+  activeRequestBank.addAttribute("max_fanout", "32")
+
+  val activeRequest = requestBanks(activeRequestBank.asUInt)
+  val pendingRequest = requestBanks((!activeRequestBank).asUInt)
+
+  val request_buffer_op = activeRequest.op
+  val request_buffer_preld = activeRequest.preld
+  val request_buffer_size = activeRequest.size
+  val request_buffer_index = activeRequest.index
+  val request_buffer_tag = activeRequest.tag
+  val request_buffer_offset = activeRequest.offset
+  val request_buffer_wstrb = activeRequest.wstrb
+  val request_buffer_wdata = activeRequest.wdata
+  val request_buffer_uncache_en = activeRequest.uncache
+  val request_buffer_dcacop = activeRequest.dcacop
+  val request_buffer_cacop_op_mode = activeRequest.cacopMode
+  val request_buffer_tlb_cancel = activeRequest.tlbCancel
+  val request_buffer_sc_cancel = activeRequest.scCancel
+  val request_buffer_translation_stored = activeRequest.translationStored
+
+  val pending_index = pendingRequest.index
+  val pending_offset = pendingRequest.offset
+  val pending_dcacop = pendingRequest.dcacop
+
+  val pending_valid             = Reg(Bool()) init False
   val pending_translation_wait  = Reg(Bool()) init False
   val pending_translation_valid = Reg(Bool()) init False
-  val pending_translation_deferred = Reg(Bool()) init False
 
   val miss_buffer_replace_way = Reg(Bits(CacheConfig.Ways bits)) init (0)
   val miss_buffer_ret_num     = Reg(Bits(2 bits)) // no reset in verilog
@@ -216,19 +227,12 @@ case class DCache() extends Component {
   val accepting_request      = Bool()
   val direct_accept          = Bool()
   val direct_accept_state    = Bool()
-  val direct_accept_address  = Bool()
-  val direct_accept_write    = Bool()
-  val direct_accept_control  = Bool()
   val pending_accept         = Bool()
   val pending_payload_sample = Bool()
   val replay_pending         = Bool()
   val pending_replay_blocked = Bool()
   val lookup_tag             = Bits(CacheConfig.TagWidth bits)
   val lookup_read_index      = Bits(CacheConfig.IndexWidth bits)
-  val pending_replay_tag        = Bits(CacheConfig.TagWidth bits)
-  val pending_replay_uncache    = Bool()
-  val pending_replay_tlb_cancel = Bool()
-  val pending_replay_sc_cancel  = Bool()
 
   val live_cancel_req = io.input.tlb_excp_cancel_req || io.input.sc_cancel_req
   val cancel_req = Mux(request_buffer_translation_stored && (main_state =/= main_idle),
@@ -266,11 +270,6 @@ case class DCache() extends Component {
           main_state := main_replace
         }
 
-        request_buffer_tag           := lookup_tag
-        request_buffer_uncache_en    := request_uncache_en
-        request_buffer_tlb_cancel    := cancel_req && io.input.tlb_excp_cancel_req
-        request_buffer_sc_cancel     := cancel_req && io.input.sc_cancel_req
-        request_buffer_translation_stored := True
         uncache_wr_buffer            := uncache_wr
         miss_buffer_replace_way      := replace_way
         cacop_op_mode2_hit_wr_buffer := cacop_op_mode2_hit_wr
@@ -309,90 +308,65 @@ case class DCache() extends Component {
     }
   }
 
-  when(direct_accept_address) {
-    request_buffer_size          := io.input.size
-    request_buffer_index         := io.input.index
-    request_buffer_tag           := io.input.tag
-    request_buffer_offset        := io.input.offset
-  }
-  when(direct_accept_write) {
-    request_buffer_wstrb         := io.input.wstrb
-    request_buffer_wdata         := io.input.wdata
-  }
-  when(direct_accept_control) {
-    request_buffer_op            := io.input.op
-    request_buffer_preld         := io.input.preld_en
-    request_buffer_uncache_en    := io.input.uncache_en
-    request_buffer_cacop_op_mode := io.input.cacop_op_mode
-    request_buffer_dcacop        := io.input.dcacop_op_en
-    request_buffer_tlb_cancel    := io.input.tlb_excp_cancel_req
-    request_buffer_sc_cancel     := io.input.sc_cancel_req
-    request_buffer_translation_stored := io.input.translation_stored
+  // The non-active bank is always free while addr_ok is asserted. Sample it
+  // independently of request valid; only direct_accept/pending_accept commits
+  // that speculative payload. This keeps hit feedback off all wide bank CEs.
+  for (bank <- 0 until 2) {
+    val bankIsActive = if (bank == 0) !activeRequestBank else activeRequestBank
+    val bankIsAvailable = !bankIsActive
+
+    when(pending_payload_sample && bankIsAvailable) {
+      requestBanks(bank).op                := io.input.op
+      requestBanks(bank).preld             := io.input.preld_en
+      requestBanks(bank).size              := io.input.size
+      requestBanks(bank).index             := io.input.index
+      requestBanks(bank).tag               := io.input.tag
+      requestBanks(bank).offset            := io.input.offset
+      requestBanks(bank).wstrb             := io.input.wstrb
+      requestBanks(bank).wdata             := io.input.wdata
+      requestBanks(bank).uncache           := io.input.uncache_en
+      requestBanks(bank).dcacop            := io.input.dcacop_op_en
+      requestBanks(bank).cacopMode         := io.input.cacop_op_mode
+      requestBanks(bank).tlbCancel         := io.input.tlb_excp_cancel_req
+      requestBanks(bank).scCancel          := io.input.sc_cancel_req
+      requestBanks(bank).translationStored := io.input.translation_stored
+    }
+
+    // Fall-through translation returns one cycle after acceptance. Patch the
+    // waiting bank in place; if replay happens now, the same edge also makes
+    // this bank active for the following lookup cycle.
+    when(pending_translation_wait && bankIsAvailable) {
+      requestBanks(bank).tag               := io.input.tag
+      requestBanks(bank).uncache           := io.input.uncache_en
+      requestBanks(bank).tlbCancel         := io.input.tlb_excp_cancel_req
+      requestBanks(bank).scCancel          := io.input.sc_cancel_req
+      requestBanks(bank).translationStored := True
+    }
+
+    // Resolve fall-through translation in every lookup, regardless of hit.
+    // Hits may discard this old bank after the edge; misses retain it for the
+    // later replace/refill states without putting cache_hit on a payload CE.
+    when(main_state_is_lookup && !request_buffer_translation_stored && bankIsActive) {
+      requestBanks(bank).tag               := io.input.tag
+      requestBanks(bank).uncache           := io.input.uncache_en
+      requestBanks(bank).tlbCancel         := io.input.tlb_excp_cancel_req
+      requestBanks(bank).scCancel          := io.input.sc_cancel_req
+      requestBanks(bank).translationStored := True
+    }
   }
 
-  when(replay_pending) {
-    request_buffer_op            := pending_op
-    request_buffer_preld         := pending_preld
-    request_buffer_size          := pending_size
-    request_buffer_index         := pending_index
-    request_buffer_tag           := Mux(pending_translation_valid, pending_replay_tag, io.input.tag)
-    request_buffer_offset        := pending_offset
-    request_buffer_wstrb         := pending_wstrb
-    request_buffer_wdata         := pending_wdata
-    request_buffer_uncache_en    := Mux(pending_translation_valid, pending_replay_uncache, io.input.uncache_en)
-    request_buffer_dcacop        := pending_dcacop
-    request_buffer_cacop_op_mode := pending_cacop_op_mode
-    request_buffer_tlb_cancel    := Mux(pending_translation_valid, pending_replay_tlb_cancel, io.input.tlb_excp_cancel_req)
-    request_buffer_sc_cancel     := Mux(pending_translation_valid, pending_replay_sc_cancel, io.input.sc_cancel_req)
-    request_buffer_translation_stored := True
+  when(direct_accept_state || replay_pending) {
+    activeRequestBank := !activeRequestBank
   }
-
-  // Sample the empty pending slot independently of request valid. The valid
-  // handshake below is the only operation that commits this sampled payload.
-  when(pending_payload_sample) {
-    pending_op                := io.input.op
-    pending_preld             := io.input.preld_en
-    pending_size              := io.input.size
-    pending_index             := io.input.index
-    pending_tag               := io.input.tag
-    pending_offset            := io.input.offset
-    pending_wstrb             := io.input.wstrb
-    pending_wdata             := io.input.wdata
-    pending_uncache_en        := io.input.uncache_en
-    pending_dcacop            := io.input.dcacop_op_en
-    pending_cacop_op_mode     := io.input.cacop_op_mode
-    pending_tlb_cancel        := io.input.tlb_excp_cancel_req
-    pending_sc_cancel         := io.input.sc_cancel_req
-  }
-
-  // A fall-through request receives its DTLB metadata one cycle after it is
-  // accepted. Keep that late result separate from the capacity-sampled base
-  // payload so request valid cannot be folded into wide payload clock enables.
-  when(pending_translation_wait) {
-    pending_late_tag        := io.input.tag
-    pending_late_uncache_en := io.input.uncache_en
-    pending_late_tlb_cancel := io.input.tlb_excp_cancel_req
-    pending_late_sc_cancel  := io.input.sc_cancel_req
-  }
-
-  pending_replay_tag := Mux(pending_translation_deferred, pending_late_tag, pending_tag)
-  pending_replay_uncache := Mux(pending_translation_deferred,
-    pending_late_uncache_en, pending_uncache_en)
-  pending_replay_tlb_cancel := Mux(pending_translation_deferred,
-    pending_late_tlb_cancel, pending_tlb_cancel)
-  pending_replay_sc_cancel := Mux(pending_translation_deferred,
-    pending_late_sc_cancel, pending_sc_cancel)
 
   when(pending_accept) {
     pending_valid             := True
     pending_translation_wait  := !io.input.translation_stored
     pending_translation_valid := io.input.translation_stored
-    pending_translation_deferred := !io.input.translation_stored
   }.elsewhen(replay_pending) {
     pending_valid             := False
     pending_translation_wait  := False
     pending_translation_valid := False
-    pending_translation_deferred := False
   }.elsewhen(pending_translation_wait) {
     pending_translation_wait  := False
     pending_translation_valid := True
@@ -488,18 +462,11 @@ case class DCache() extends Component {
   direct_accept := accepting_request &&
       ((main_state_is_idle && main_idle2lookup) ||
        (main_state_is_lookup && main_lookup2lookup && !cancel_req))
-  // Payload registers may sample whenever their slot is free. Request valid
-  // still controls direct_accept_state, so speculative samples never advance
-  // the cache FSM or become architecturally visible.
-  val direct_payload_sample = addr_ok &&
-      (main_state_is_idle || (main_state_is_lookup && cache_hit))
-  direct_accept_state   := direct_accept
-  direct_accept_address := direct_payload_sample
-  direct_accept_write   := direct_payload_sample
-  direct_accept_control := direct_payload_sample
+  // Request validity advances only the narrow bank pointer/state. The free
+  // bank samples by capacity, independently of cache_hit.
+  direct_accept_state := direct_accept
   pending_payload_sample := addr_ok
-  Seq(direct_accept_state, direct_accept_address, direct_accept_write,
-    direct_accept_control, pending_payload_sample).foreach { signal =>
+  Seq(direct_accept_state, pending_payload_sample).foreach { signal =>
     signal.addAttribute("keep", "true")
     signal.addAttribute("max_fanout", "16")
   }
