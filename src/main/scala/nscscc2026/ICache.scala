@@ -34,10 +34,6 @@ case class ICache() extends Component {
       val rdata = out Bits (32 bits)
       val rdata_next = out Bits (32 bits)
       val rdata_next_valid = out Bool ()
-      val rdata_next2 = out Bits (32 bits)
-      val rdata_next2_valid = out Bool ()
-      val rdata_next3 = out Bits (32 bits)
-      val rdata_next3_valid = out Bool ()
       val icache_unbusy = out Bool ()
       val rd_req = out Bool ()
       val rd_type = out Bits (3 bits)
@@ -69,10 +65,6 @@ case class ICache() extends Component {
   val response_rdata          = Reg(Bits(32 bits)) init 0
   val response_rdata_next     = Reg(Bits(32 bits)) init 0
   val response_rdata_next_valid = Reg(Bool()) init False
-  val response_rdata_next2 = Reg(Bits(32 bits)) init 0
-  val response_rdata_next2_valid = Reg(Bool()) init False
-  val response_rdata_next3 = Reg(Bits(32 bits)) init 0
-  val response_rdata_next3_valid = Reg(Bool()) init False
 
   // One skid entry decouples request acceptance from the lookup result.  Its
   // translation is captured one cycle after the virtual request, in parallel
@@ -148,19 +140,13 @@ case class ICache() extends Component {
   val group_hit = Vec.fill(RamFanoutGroups)(Bool())
   val group_load_res = Vec.fill(RamFanoutGroups)(Bits(32 bits))
   val group_load_next_res = Vec.fill(RamFanoutGroups)(Bits(32 bits))
-  val group_load_next2_res = Vec.fill(RamFanoutGroups)(Bits(32 bits))
-  val group_load_next3_res = Vec.fill(RamFanoutGroups)(Bits(32 bits))
 
   way_hit.addAttribute("max_fanout", "16")
   val way_load_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
   val way_load_next_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
-  val way_load_next2_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
-  val way_load_next3_word = Vec.fill(CacheConfig.Ways)(Bits(32 bits))
   val way_data      = Vec.fill(CacheConfig.Ways)(Bits(128 bits))
   val load_res      = Bits(32 bits)
   val load_next_res = Bits(32 bits)
-  val load_next2_res = Bits(32 bits)
-  val load_next3_res = Bits(32 bits)
 
   val main_lookup2lookup = Bool()
 
@@ -465,14 +451,8 @@ case class ICache() extends Component {
       .map(i => Mux(way_hit(i), way_load_word(i), B(0, 32 bits))))
     group_load_next_res(g) := Tools.balancedBitsOr((firstWay until lastWay)
       .map(i => Mux(way_hit(i), way_load_next_word(i), B(0, 32 bits))))
-    group_load_next2_res(g) := Tools.balancedBitsOr((firstWay until lastWay)
-      .map(i => Mux(way_hit(i), way_load_next2_word(i), B(0, 32 bits))))
-    group_load_next3_res(g) := Tools.balancedBitsOr((firstWay until lastWay)
-      .map(i => Mux(way_hit(i), way_load_next3_word(i), B(0, 32 bits))))
     group_load_res(g).addAttribute("keep", "true")
     group_load_next_res(g).addAttribute("keep", "true")
-    group_load_next2_res(g).addAttribute("keep", "true")
-    group_load_next3_res(g).addAttribute("keep", "true")
   }
   cache_hit := group_hit.asBits.orR &&
       !(lookup_uncache_en || cacop_op_mode0 || cacop_op_mode1 || cacop_op_mode2) // uncache road reuse
@@ -516,14 +496,10 @@ case class ICache() extends Component {
 
     way_load_word(i) := way_data(i).subdivideIn(32 bits)(request_buffer_offset(3 downto 2).asUInt)
     way_load_next_word(i) := way_data(i).subdivideIn(32 bits)((request_buffer_offset(3 downto 2).asUInt + 1).resize(2))
-    way_load_next2_word(i) := way_data(i).subdivideIn(32 bits)((request_buffer_offset(3 downto 2).asUInt + 2).resize(2))
-    way_load_next3_word(i) := way_data(i).subdivideIn(32 bits)((request_buffer_offset(3 downto 2).asUInt + 3).resize(2))
   }
 
   load_res := Tools.balancedBitsOr((0 until RamFanoutGroups).map(g => group_load_res(g)))
   load_next_res := Tools.balancedBitsOr((0 until RamFanoutGroups).map(g => group_load_next_res(g)))
-  load_next2_res := Tools.balancedBitsOr((0 until RamFanoutGroups).map(g => group_load_next2_res(g)))
-  load_next3_res := Tools.balancedBitsOr((0 until RamFanoutGroups).map(g => group_load_next3_res(g)))
   cross_line_valid := !request_page_last_line && request_follow_hit
   cross_line_data := request_follow_data.subdivideIn(32 bits)(0)
 
@@ -691,29 +667,14 @@ case class ICache() extends Component {
         !request_buffer_offset(3 downto 2).andR || cross_line_valid,
         cache_hit && !request_buffer_offset(3 downto 2).andR) &&
       !(lookup_uncache_en || request_buffer_icacop)
-  val requestWordIndex = request_buffer_offset(3 downto 2).asUInt
-  val rdataNext2Comb = Mux(request_from_line_buffer, request_line_data.subdivideIn(32 bits)(
-    (requestWordIndex + 2).resize(2)), load_next2_res)
-  val rdataNext3Comb = Mux(request_from_line_buffer, request_line_data.subdivideIn(32 bits)(
-    (requestWordIndex + 3).resize(2)), load_next3_res)
-  val rdataNext2ValidComb = main_state_is_lookup && lookup_demand_hit &&
-    (requestWordIndex <= U(1, 2 bits)) && !(lookup_uncache_en || request_buffer_icacop)
-  val rdataNext3ValidComb = main_state_is_lookup && lookup_demand_hit &&
-    (requestWordIndex === U(0, 2 bits)) && !(lookup_uncache_en || request_buffer_icacop)
   when(io.input.buffer_flush) {
     response_data_ok := False
     response_rdata_next_valid := False
-    response_rdata_next2_valid := False
-    response_rdata_next3_valid := False
   } otherwise {
     response_data_ok := dataOkComb
     response_rdata := rdataComb
     response_rdata_next := rdataNextComb
     response_rdata_next_valid := rdataNextValidComb
-    response_rdata_next2 := rdataNext2Comb
-    response_rdata_next2_valid := rdataNext2ValidComb
-    response_rdata_next3 := rdataNext3Comb
-    response_rdata_next3_valid := rdataNext3ValidComb
   }
 
   // output (one-cycle response pipeline)
@@ -721,10 +682,6 @@ case class ICache() extends Component {
   io.output.rdata := response_rdata
   io.output.rdata_next := response_rdata_next
   io.output.rdata_next_valid := response_rdata_next_valid
-  io.output.rdata_next2 := response_rdata_next2
-  io.output.rdata_next2_valid := response_rdata_next2_valid
-  io.output.rdata_next3 := response_rdata_next3
-  io.output.rdata_next3_valid := response_rdata_next3_valid
 
   /*===============================bank addra logic==============================*/
 

@@ -11,7 +11,6 @@ case class MemStage() extends Component {
       val mem_to_wb_ready = in Bool()
       val exe_to_mem_valid = in Bool()
       val exe_to_mem_resource_ready = in Bool()
-      val mem_packet = in(IssuePacket4())
       val mem_csr_data = in Bits(32 bits)
       val mem_csr_rstat_en = in Bool()
       val mem_st_data = in Bits(32 bits)
@@ -78,17 +77,6 @@ case class MemStage() extends Component {
       val idle_flush = in Bool()
       val data_data_ok = in Bool()
       val data_rdata = in Bits(32 bits)
-      val data_translation_valid = in Bool()
-      val data_translation_lane = in Bits(2 bits)
-      val data_translation_packet_id = in Bits(2 bits)
-      val data_translation_vaddr = in Bits(32 bits)
-      val data_translation_op = in Bool()
-      val data_translation_dcacop = in Bool()
-      val data_translation_cacop_mode = in Bits(2 bits)
-      val data_translation_preld = in Bool()
-      val data_response_valid = in Bool()
-      val data_response_lane = in Bits(2 bits)
-      val data_response_packet_id = in Bits(2 bits)
       val csr_pg = in Bool()
       val csr_da = in Bool()
       val csr_dmw0 = in Bits(32 bits)
@@ -108,7 +96,6 @@ case class MemStage() extends Component {
     }
 
     val output = new Bundle {
-      val packet = out(IssuePacket4())
       val exe_to_mem_ready = out Bool()
       val exe_to_mem_capacity_ready = out Bool()
       val mem_to_wb_valid = out Bool()
@@ -167,12 +154,8 @@ case class MemStage() extends Component {
       val wb_slot1_ld_paddr = out Bits(32 bits)
       val mem_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem_slot1_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val mem_group_b2_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val mem_group_b3_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem2_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem2_slot1_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val mem2_group_b2_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val mem2_group_b3_to_id_forward_bus = out Bits(CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem_to_id_valid = out Bool()
       val tlb_inst_stall = out Bool()
       val mem_wr_tlbehi = out Bool()
@@ -251,57 +234,22 @@ case class MemStage() extends Component {
   val mem_slot1_excp_num = exe_to_mem_reg.io.output.mem_slot1_excp_num
   val data_rd_buff     = Reg(Bits(32 bits)) init 0
   val data_buff_enable = Reg(Bool()) init False
-  val packetResponseDone = Reg(Bits(4 bits)) init 0
-  val packetResponseData = Vec.fill(4)(Reg(Bits(32 bits)) init 0)
-  val packetTlbExcp = Reg(Bits(4 bits)) init 0
-  val packetTlbExcpNum = Vec.fill(4)(Reg(Bits(16 bits)) init 0)
-  val packetPaddr = Vec.fill(4)(Reg(Bits(32 bits)) init 0)
 
   // ---------------------------------------------------------- combinational
-  val memPacket = exe_to_mem_reg.io.output.packet
-  val packetMemoryMode = memPacket.memMask.orR
-  val translationMatchesPacket = mem_valid && io.input.data_translation_valid &&
-    (io.input.data_translation_packet_id === memPacket.memTxnId)
-  val responseMatchesPacket = mem_valid && io.input.data_response_valid &&
-    (io.input.data_response_packet_id === memPacket.memTxnId)
-  val translationLane = io.input.data_translation_lane
-  val responseLane = io.input.data_response_lane
-  val translationPacketLane = memPacket.lanes(translationLane.asUInt)
-  val responsePacketLane = memPacket.lanes(responseLane.asUInt)
-  val packetMemLane = memPacket.lanes(memPacket.memLane.asUInt)
-  val groupB_access_mem = mem_valid && packetMemoryMode && memPacket.memMask(3 downto 2).orR
   val lane0_access_mem = mem_store_op || mem_load_op
   val lane1_access_mem = mem_slot1_valid && (mem_slot1_store_op || mem_slot1_load_op)
-  val legacy_access_mem = lane0_access_mem || lane1_access_mem || groupB_access_mem
-  val access_mem = Mux(packetMemoryMode, memPacket.memMask.orR, legacy_access_mem)
+  val access_mem = lane0_access_mem || lane1_access_mem
   val mem_owner_lane1 = lane1_access_mem
-  val legacy_load_op = Mux(groupB_access_mem, packetMemLane.load,
-    Mux(mem_owner_lane1, mem_slot1_load_op, mem_load_op))
-  val legacy_store_op = Mux(groupB_access_mem, packetMemLane.store,
-    Mux(mem_owner_lane1, mem_slot1_store_op, mem_store_op))
-  val legacy_mem_size = Mux(groupB_access_mem, packetMemLane.memSize,
-    Mux(mem_owner_lane1, mem_slot1_mem_size, mem_mem_size))
-  val legacy_mem_sign_exted = Mux(groupB_access_mem, packetMemLane.memSignExtended,
-    Mux(mem_owner_lane1, mem_slot1_mem_sign_exted, mem_mem_sign_exted))
-  val legacy_error_va = Mux(groupB_access_mem, packetMemLane.memAddr,
-    Mux(mem_owner_lane1, mem_slot1_error_va, mem_error_va))
-  val response_load_op = Mux(packetMemoryMode, responsePacketLane.load, legacy_load_op)
-  val response_mem_size = Mux(packetMemoryMode, responsePacketLane.memSize, legacy_mem_size)
-  val response_mem_sign_exted = Mux(packetMemoryMode,
-    responsePacketLane.memSignExtended, legacy_mem_sign_exted)
-  val response_error_va = Mux(packetMemoryMode, responsePacketLane.memAddr, legacy_error_va)
-  val translation_load_op = !io.input.data_translation_op &&
-    !io.input.data_translation_dcacop && !io.input.data_translation_preld
-  val translation_store_op = io.input.data_translation_op &&
-    !io.input.data_translation_dcacop && !io.input.data_translation_preld
-  val translation_error_va = Mux(io.input.data_translation_valid,
-    io.input.data_translation_vaddr, legacy_error_va)
+  val active_load_op = Mux(mem_owner_lane1, mem_slot1_load_op, mem_load_op)
+  val active_store_op = Mux(mem_owner_lane1, mem_slot1_store_op, mem_store_op)
+  val active_mem_size = Mux(mem_owner_lane1, mem_slot1_mem_size, mem_mem_size)
+  val active_mem_sign_exted = Mux(mem_owner_lane1, mem_slot1_mem_sign_exted, mem_mem_sign_exted)
+  val active_error_va = Mux(mem_owner_lane1, mem_slot1_error_va, mem_error_va)
   val flush_sign = io.input.excp_flush || io.input.ertn_flush || io.input.refetch_flush || io.input.icacop_flush || io.input.idle_flush
 
-  val mem_rdata = Mux(packetMemoryMode, io.input.data_rdata,
-    Mux(data_buff_enable, data_rd_buff, io.input.data_rdata))
+  val mem_rdata = Mux(data_buff_enable, data_rd_buff, io.input.data_rdata)
 
-  val sram_addr_low2bit = response_error_va(1) ## response_error_va(0)
+  val sram_addr_low2bit = active_error_va(1) ## active_error_va(0)
   val low2u             = sram_addr_low2bit.asUInt
 
   val mem_byteLoaded = Tools.balancedBitsOr(Seq(
@@ -322,15 +270,15 @@ case class MemStage() extends Component {
   val halfZext = B(0, 16 bits) ## mem_halfLoaded
 
   val mem_result = Tools.balancedBitsOr(Seq(
-    Mux(response_mem_size(0) &&  response_mem_sign_exted, byteSext, B(0, 32 bits)),
-    Mux(response_mem_size(0) && !response_mem_sign_exted, byteZext, B(0, 32 bits)),
-    Mux(response_mem_size(1) &&  response_mem_sign_exted, halfSext, B(0, 32 bits)),
-    Mux(response_mem_size(1) && !response_mem_sign_exted, halfZext, B(0, 32 bits)),
-    Mux(response_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
+    Mux(active_mem_size(0) &&  active_mem_sign_exted, byteSext, B(0, 32 bits)),
+    Mux(active_mem_size(0) && !active_mem_sign_exted, byteZext, B(0, 32 bits)),
+    Mux(active_mem_size(1) &&  active_mem_sign_exted, halfSext, B(0, 32 bits)),
+    Mux(active_mem_size(1) && !active_mem_sign_exted, halfZext, B(0, 32 bits)),
+    Mux(active_mem_size.asUInt === 0, mem_rdata, B(0, 32 bits))
   ))
 
   // sc_cancel_req is used by mem_final_result; declare paddr / sc first
-  val paddr      = io.input.data_tlb_ppn ## translation_error_va(11 downto 0)
+  val paddr      = io.input.data_tlb_ppn ## active_error_va(11 downto 0)      // 32 bits
   val sc_addr_eq = io.input.lladdr === paddr(31 downto 4)
 
   // addr trans mode
@@ -339,15 +287,13 @@ case class MemStage() extends Component {
 
   // dmw enables
   val dmw0_en = ((io.input.csr_dmw0(PLV0) && io.input.csr_plv === B(0, 2 bits)) || (io.input.csr_dmw0(PLV3) && io.input.csr_plv === B(3, 2 bits))) &&
-      (translation_error_va(31 downto 29) === io.input.csr_dmw0(31 downto 29)) && pg_mode
+      (active_error_va(31 downto 29) === io.input.csr_dmw0(31 downto 29)) && pg_mode
   val dmw1_en = ((io.input.csr_dmw1(PLV0) && io.input.csr_plv === B(0, 2 bits)) || (io.input.csr_dmw1(PLV3) && io.input.csr_plv === B(3, 2 bits))) &&
-      (translation_error_va(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pg_mode
+      (active_error_va(31 downto 29) === io.input.csr_dmw1(31 downto 29)) && pg_mode
 
   val cacop_op         = mem_dest
   val cacop_op_mode    = cacop_op(4 downto 3)
-  val cacop_op_mode_di = io.input.data_translation_dcacop &&
-    ((io.input.data_translation_cacop_mode === B(0, 2 bits)) ||
-      (io.input.data_translation_cacop_mode === B(1, 2 bits)))
+  val cacop_op_mode_di = mem_cacop && ((cacop_op_mode === B(0, 2 bits)) || (cacop_op_mode === B(1, 2 bits)))
 
   val data_addr_trans_en = pg_mode && !dmw0_en && !dmw1_en && !cacop_op_mode_di
 
@@ -357,32 +303,16 @@ case class MemStage() extends Component {
       (data_addr_trans_en && (io.input.data_tlb_mat === B(0, 2 bits))) ||
       io.input.disable_cache
 
-  val sc_cancel_req = translationMatchesPacket && (!sc_addr_eq || data_uncache_en) &&
-    mem_sc_w && access_mem
-
-  val laneLoadResult = Vec(Bits(32 bits), 4)
-  for (lane <- 0 until 4) {
-    val liveLaneResponse = responseMatchesPacket &&
-      (responseLane === B(lane, 2 bits))
-    laneLoadResult(lane) := Mux(liveLaneResponse, mem_result, packetResponseData(lane))
-  }
+  val sc_cancel_req = (!sc_addr_eq || data_uncache_en) && mem_sc_w && access_mem
 
   val mem_final_result =
-    Mux(mem_load_op, Mux(packetMemoryMode, laneLoadResult(0), mem_result), B(0, 32 bits)) |
+    Mux(mem_load_op, mem_result, B(0, 32 bits)) |
         Mux(mem_mul_div_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
         Mux(mem_mul_div_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
         Mux(mem_mul_div_op(2), mem_div_result, B(0, 32 bits)) |
         Mux(mem_mul_div_op(3), mem_mod_result, B(0, 32 bits)) |
         Mux((mem_mul_div_op.asUInt === 0) && !mem_load_op,
           mem_exe_result & Mux(!sc_cancel_req, B((31 downto 0) -> True), B(0, 32 bits)), B(0, 32 bits))
-
-  val mem_slot1_final_result =
-    Mux(mem_slot1_load_op, Mux(packetMemoryMode, laneLoadResult(1), mem_result), B(0, 32 bits)) |
-        Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
-        Mux(mem_slot1_mul_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
-        Mux(mem_slot1_mul_op(2), mem_div_result, B(0, 32 bits)) |
-        Mux(mem_slot1_mul_op(3), mem_mod_result, B(0, 32 bits)) |
-        Mux(!mem_slot1_mul_op.orR && !mem_slot1_load_op, mem_slot1_result, B(0, 32 bits))
 
   val mem_non_load_forward_result =
     Mux(mem_mul_div_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
@@ -397,137 +327,56 @@ case class MemStage() extends Component {
   val forward_enable = mem_gr_we & ~dest_zero & mem_valid
 
   // tlb exceptions (declared after data_addr_trans_en/access_mem)
-  val translation_access_mem = io.input.data_translation_valid &&
-    !io.input.data_translation_preld
-  val excp_tlbr = translation_access_mem && !io.input.data_tlb_found && data_addr_trans_en
-  val excp_pil  = io.input.data_translation_valid &&
-    (translation_load_op || io.input.data_translation_dcacop) &&
-    !io.input.data_tlb_v && data_addr_trans_en
-  val excp_pis  = io.input.data_translation_valid && translation_store_op &&
-    !io.input.data_tlb_v && data_addr_trans_en
-  val excp_ppi  = translation_access_mem && io.input.data_tlb_v &&
-    (io.input.csr_plv.asUInt > io.input.data_tlb_plv.asUInt) && data_addr_trans_en
-  val excp_pme  = io.input.data_translation_valid && translation_store_op && io.input.data_tlb_v &&
-    (io.input.csr_plv.asUInt <= io.input.data_tlb_plv.asUInt) &&
-    !io.input.data_tlb_d && data_addr_trans_en
+  val excp_tlbr = (access_mem || mem_cacop) && !io.input.data_tlb_found && data_addr_trans_en
+  val excp_pil  = (active_load_op || mem_cacop) && !io.input.data_tlb_v && data_addr_trans_en
+  val excp_pis  = active_store_op && !io.input.data_tlb_v && data_addr_trans_en
+  val excp_ppi  = access_mem && io.input.data_tlb_v && (io.input.csr_plv.asUInt > io.input.data_tlb_plv.asUInt) && data_addr_trans_en
+  val excp_pme  = active_store_op && io.input.data_tlb_v && (io.input.csr_plv.asUInt <= io.input.data_tlb_plv.asUInt) && !io.input.data_tlb_d && data_addr_trans_en
 
   val active_tlb_excp = excp_tlbr || excp_pil || excp_pis || excp_ppi || excp_pme
-  val dataTlbExceptionMask = excp_pil ## excp_pis ## excp_ppi ## excp_pme ##
-    excp_tlbr ## B(0, 11 bits)
-  val tlbEventMask = Bits(4 bits)
-  tlbEventMask := B(0, 4 bits)
-  when(active_tlb_excp && translationMatchesPacket) {
-    tlbEventMask(translationLane.asUInt) := True
-  }
-  val packetTlbExcpNow = packetTlbExcp | tlbEventMask
-  val laneTlbExcpNum = Vec(Bits(16 bits), 4)
-  val lanePaddrNow = Vec(Bits(32 bits), 4)
-  for (lane <- 0 until 4) {
-    val liveTranslationLane = translationMatchesPacket &&
-      (translationLane === B(lane, 2 bits))
-    laneTlbExcpNum(lane) := Mux(liveTranslationLane && active_tlb_excp,
-      dataTlbExceptionMask, packetTlbExcpNum(lane))
-    lanePaddrNow(lane) := Mux(liveTranslationLane, paddr, packetPaddr(lane))
-  }
-  val lane0_tlb_excp = packetTlbExcpNow(0)
-  val lane1_tlb_excp = packetTlbExcpNow(1)
-  val groupB_tlb_excp = packetTlbExcpNow(3 downto 2).orR
+  val lane0_tlb_excp = active_tlb_excp && !mem_owner_lane1
+  val lane1_tlb_excp = active_tlb_excp && mem_owner_lane1
   val excp     = lane0_tlb_excp || mem_excp
-  val excp_num = Mux(lane0_tlb_excp, laneTlbExcpNum(0),
-    B(0, 6 bits) ## mem_excp_num)
+  val excp_num = (excp_pil && !mem_owner_lane1) ##
+                 (excp_pis && !mem_owner_lane1) ##
+                 (excp_ppi && !mem_owner_lane1) ##
+                 (excp_pme && !mem_owner_lane1) ##
+                 (excp_tlbr && !mem_owner_lane1) ## False ## mem_excp_num
   val lane1_excp = mem_slot1_excp || lane1_tlb_excp
-  val lane1_excp_num = Mux(lane1_tlb_excp, laneTlbExcpNum(1),
-    B(0, 6 bits) ## mem_slot1_excp_num)
+  val lane1_excp_num = (excp_pil && mem_owner_lane1) ##
+                       (excp_pis && mem_owner_lane1) ##
+                       (excp_ppi && mem_owner_lane1) ##
+                       (excp_pme && mem_owner_lane1) ##
+                       (excp_tlbr && mem_owner_lane1) ## False ## mem_slot1_excp_num
 
   val tlb_excp_cancel_req = excp_tlbr || excp_pil || excp_pis || excp_ppi || excp_pme
-
-  val completedPacket = IssuePacket4()
-  completedPacket.validMask := memPacket.validMask
-  completedPacket.memMask := memPacket.memMask
-  completedPacket.memTxnId := memPacket.memTxnId
-  completedPacket.memValid := memPacket.memMask.orR
-  completedPacket.memLane := memPacket.memLane
-  completedPacket.branchLaneValid := memPacket.branchLaneValid
-  completedPacket.branchLane := memPacket.branchLane
-  for (lane <- 0 until 4) {
-    val laneMulLow = memPacket.lanes(lane).mulOp(0)
-    val laneMulHigh = memPacket.lanes(lane).mulOp(1)
-    val packetMulResult = Mux(laneMulLow, memPacket.lanes(lane).mulResult(31 downto 0),
-      Mux(laneMulHigh, memPacket.lanes(lane).mulResult(63 downto 32),
-        memPacket.lanes(lane).result))
-    val laneResult = if (lane == 0) mem_final_result else if (lane == 1)
-      mem_slot1_final_result else Mux(memPacket.lanes(lane).load,
-        laneLoadResult(lane), packetMulResult)
-    val laneTlbExcp = packetTlbExcpNow(lane)
-    val laneMulResult = if (lane < 2)
-      Mux(laneMulLow || laneMulHigh, io.input.mul_result, memPacket.lanes(lane).mulResult)
-      else memPacket.lanes(lane).mulResult
-    IssuePacket4Util.copyLane(completedPacket.lanes(lane), memPacket.lanes(lane),
-      laneResult, laneMulResult, memPacket.lanes(lane).exception || laneTlbExcp,
-      memPacket.lanes(lane).exceptionNum |
-        Mux(laneTlbExcp, laneTlbExcpNum(lane), B(0, 16 bits)),
-      memPacket.lanes(lane).memData,
-      lanePaddrNow(lane))
-  }
-  val groupB_packet_excp = (completedPacket.validMask(2) &&
-    completedPacket.lanes(2).exception) || (completedPacket.validMask(3) &&
-    completedPacket.lanes(3).exception)
 
   // MEM2 is an elastic result stage between cache lookup and WB.
   val mem2_valid        = mem_to_mem2_reg.io.output.wb_valid
   val mem_to_mem2_ready = !mem2_valid || io.input.mem_to_wb_ready
-  val liveResponseMask = Bits(4 bits)
-  liveResponseMask := B(0, 4 bits)
-  when(responseMatchesPacket) {
-    liveResponseMask(responseLane.asUInt) := True
-  }
-  val packetResponseDoneNow = packetResponseDone | liveResponseMask
-  val allPacketResponsesDone = (packetResponseDoneNow & memPacket.memMask) === memPacket.memMask
-  val packetMemoryException = excp || lane1_excp || groupB_tlb_excp ||
-    groupB_packet_excp || sc_cancel_req
-  val packetExceptionMask = Bits(4 bits)
-  packetExceptionMask(0) := completedPacket.validMask(0) &&
-    (completedPacket.lanes(0).exception || sc_cancel_req)
-  for (lane <- 1 until 4) {
-    packetExceptionMask(lane) := completedPacket.validMask(lane) &&
-      completedPacket.lanes(lane).exception
-  }
-  val oldestExceptionOneHot = Tools.firstOne(packetExceptionMask)
-  val olderThanExceptionMask = (oldestExceptionOneHot.asUInt - 1).asBits.resize(4)
-  val requiredResponseMask = Mux(packetExceptionMask.orR,
-    memPacket.memMask & olderThanExceptionMask, memPacket.memMask)
-  val requiredResponsesDone = (packetResponseDoneNow & requiredResponseMask) ===
-    requiredResponseMask
-  val data_response_expected = mem_valid && access_mem && !packetMemoryException
-  val live_data_response = responseMatchesPacket && data_response_expected
-  val packetMemoryReady = Mux(packetMemoryException,
-    requiredResponsesDone, allPacketResponsesDone)
-  val mem_payload_ready = Mux(packetMemoryMode, packetMemoryReady,
-    live_data_response || data_buff_enable || !access_mem || packetMemoryException)
+  val data_response_expected = mem_valid && access_mem && !excp && !lane1_excp && !sc_cancel_req
+  val live_data_response = io.input.data_data_ok && data_response_expected
+  val mem_payload_ready = live_data_response || data_buff_enable || !access_mem || excp || lane1_excp || sc_cancel_req
   val mem_to_mem2_valid = mem_valid && mem_payload_ready
   val mem_to_mem2_fire = mem_to_mem2_valid && mem_to_mem2_ready
   val exe_to_mem_capacity_ready = !mem_valid || mem_to_mem2_fire
   val exe_to_mem_ready = exe_to_mem_capacity_ready &&
     (!io.input.exe_to_mem_valid || io.input.exe_to_mem_resource_ready)
   val exe_to_mem_fire = io.input.exe_to_mem_valid && exe_to_mem_ready
-  val load_forward_ready = mem_load_op && Mux(packetMemoryMode,
-    packetResponseDoneNow(0), live_data_response || data_buff_enable)
+  val load_forward_ready = mem_load_op && (live_data_response || data_buff_enable)
   val dep_need_stall = mem_load_op && !load_forward_ready
 
-  val mem_flush = (excp | lane1_excp | groupB_packet_excp | mem_ertn |
-    (mem_csr_we | (mem_ll_w | mem_sc_w) & !excp) | mem_refetch | mem_idle) & mem_valid
+  val mem_flush = (excp | lane1_excp | mem_ertn | (mem_csr_we | (mem_ll_w | mem_sc_w) & !excp) | mem_refetch | mem_idle) & mem_valid
 
   val mem_wr_tlbehi = mem_csr_we && (mem_csr_idx === B"14'h11") && mem_valid
 
   // The DTLB tag is aligned with the instruction held in MEM.  Use that
   // instruction's stable page offset as well: EXE may already contain the next
   // memory operation while MEM waits for a pending DCache request to replay.
-  val mem_ld_paddr = Mux(packetMemoryMode, lanePaddrNow(0),
-    io.input.data_tag_diff ## legacy_error_va(CacheConfig.TagLsb - 1 downto 0))
+  val mem_ld_paddr = io.input.data_tag_diff ## active_error_va(CacheConfig.TagLsb - 1 downto 0)
 
   // ---------------------------------------------------------- MEM1 -> MEM2 fields
   mem_to_mem2_reg.io.input.flush            := flush_sign
-  mem_to_mem2_reg.io.input.packet           := completedPacket
   mem_to_mem2_reg.io.input.input_ready       := mem_to_mem2_ready
   mem_to_mem2_reg.io.input.input_valid       := mem_to_mem2_valid
   mem_to_mem2_reg.io.input.wb_csr_data      := mem_csr_data
@@ -543,8 +392,7 @@ case class MemStage() extends Component {
   mem_to_mem2_reg.io.input.wb_data_uc       := data_uncache_en && lane0_access_mem
   mem_to_mem2_reg.io.input.wb_paddr         := paddr
   mem_to_mem2_reg.io.input.wb_idle          := mem_idle
-  mem_to_mem2_reg.io.input.wb_access_mem    := Mux(packetMemoryMode,
-    memPacket.memMask(0), lane0_access_mem || groupB_access_mem)
+  mem_to_mem2_reg.io.input.wb_access_mem    := lane0_access_mem
   mem_to_mem2_reg.io.input.wb_icacop_op_en  := mem_icacop_op_en
   mem_to_mem2_reg.io.input.wb_invtlb_vpn    := mem_invtlb_vpn
   mem_to_mem2_reg.io.input.wb_invtlb_asid   := mem_invtlb_asid
@@ -571,7 +419,6 @@ case class MemStage() extends Component {
   mem_to_mem2_reg.io.input.wb_pc            := mem_pc
 
   // --------------------------------------------------------------- MEM2 -> WB fields
-  io.output.packet             := mem_to_mem2_reg.io.output.packet
   io.output.wb_csr_data        := mem_to_mem2_reg.io.output.wb_csr_data
   io.output.wb_csr_rstat_en    := mem_to_mem2_reg.io.output.wb_csr_rstat_en
   io.output.wb_st_data         := mem_to_mem2_reg.io.output.wb_st_data
@@ -612,12 +459,19 @@ case class MemStage() extends Component {
   io.output.wb_pc              := mem_to_mem2_reg.io.output.wb_pc
 
   // ---------------------------------------------------- mem_to_id_forward_bus
-  val mem_forward_result = Mux(load_forward_ready,
-    Mux(packetMemoryMode, laneLoadResult(0), mem_result), mem_non_load_forward_result)
+  val mem_forward_result = Mux(load_forward_ready, mem_result, mem_non_load_forward_result)
   io.output.mem_to_id_forward_bus := dep_need_stall ##  // 38:38
       forward_enable ##  // 37:37
       mem_dest        ##  // 36:32
       mem_forward_result // 31:0
+
+  val mem_slot1_final_result =
+    Mux(mem_slot1_load_op, mem_result, B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(1), io.input.mul_result(63 downto 32), B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(2), mem_div_result, B(0, 32 bits)) |
+        Mux(mem_slot1_mul_op(3), mem_mod_result, B(0, 32 bits)) |
+        Mux(!mem_slot1_mul_op.orR && !mem_slot1_load_op, mem_slot1_result, B(0, 32 bits))
 
   val mem_slot1_non_load_forward_result =
     Mux(mem_slot1_mul_op(0), io.input.mul_result(31 downto 0), B(0, 32 bits)) |
@@ -628,26 +482,11 @@ case class MemStage() extends Component {
 
   val mem_slot1_dest_zero = mem_slot1_dest === B"5'b00000"
   val mem_slot1_forward_enable = mem_slot1_gr_we && !mem_slot1_dest_zero && mem_slot1_valid && mem_valid && !lane1_excp
-  val mem_slot1_load_forward_ready = mem_slot1_load_op && Mux(packetMemoryMode,
-    packetResponseDoneNow(1), live_data_response || data_buff_enable)
+  val mem_slot1_load_forward_ready = mem_slot1_load_op && (live_data_response || data_buff_enable)
   val mem_slot1_dep_need_stall = mem_slot1_load_op && !mem_slot1_load_forward_ready
-  val mem_slot1_forward_result = Mux(mem_slot1_load_forward_ready,
-    Mux(packetMemoryMode, laneLoadResult(1), mem_result), mem_slot1_non_load_forward_result)
+  val mem_slot1_forward_result = Mux(mem_slot1_load_forward_ready, mem_result, mem_slot1_non_load_forward_result)
   io.output.mem_slot1_to_id_forward_bus := mem_slot1_dep_need_stall ## mem_slot1_forward_enable ##
     mem_slot1_dest ## mem_slot1_forward_result
-  for (lane <- 2 until 4) {
-    val packetLane = completedPacket.lanes(lane)
-    val loadReady = packetLane.load && packetResponseDoneNow(lane)
-    val depNeedStall = packetLane.load && !loadReady
-    val forwardEnable = mem_valid && completedPacket.validMask(lane) && packetLane.grWe &&
-      (packetLane.dest =/= B(0, 5 bits)) && !packetLane.exception
-    val forwardBus = depNeedStall ## forwardEnable ## packetLane.dest ## packetLane.result
-    if (lane == 2) {
-      io.output.mem_group_b2_to_id_forward_bus := forwardBus
-    } else {
-      io.output.mem_group_b3_to_id_forward_bus := forwardBus
-    }
-  }
 
   mem_to_mem2_reg.io.input.wb_slot1_valid      := mem_slot1_valid
   mem_to_mem2_reg.io.input.wb_slot1_gr_we      := mem_slot1_gr_we
@@ -693,21 +532,9 @@ case class MemStage() extends Component {
     !mem_to_mem2_reg.io.output.wb_excp && !mem_to_mem2_reg.io.output.wb_slot1_excp
   io.output.mem2_slot1_to_id_forward_bus := False ## mem2_slot1_forward_enable ##
     mem_to_mem2_reg.io.output.wb_slot1_dest ## mem_to_mem2_reg.io.output.wb_slot1_result
-  for (lane <- 2 until 4) {
-    val packetLane = mem_to_mem2_reg.io.output.packet.lanes(lane)
-    val forwardEnable = mem2_valid && mem_to_mem2_reg.io.output.packet.validMask(lane) &&
-      packetLane.grWe && (packetLane.dest =/= B(0, 5 bits)) && !packetLane.exception
-    val forwardBus = False ## forwardEnable ## packetLane.dest ## packetLane.result
-    if (lane == 2) {
-      io.output.mem2_group_b2_to_id_forward_bus := forwardBus
-    } else {
-      io.output.mem2_group_b3_to_id_forward_bus := forwardBus
-    }
-  }
 
   // -------------------------------------------------------------- registers
   exe_to_mem_reg.io.input.flush            := flush_sign
-  exe_to_mem_reg.io.input.packet           := io.input.mem_packet
   // MEM1 may drain even when the next EXE operation is waiting for a Cache
   // resource. Capture a replacement only when the full channel transfer fires.
   exe_to_mem_reg.io.input.storage_ready := exe_to_mem_capacity_ready
@@ -773,28 +600,6 @@ case class MemStage() extends Component {
 
   val data_response_consumed = mem_valid && access_mem && mem_payload_ready && mem_to_mem2_ready
 
-  when(flush_sign || exe_to_mem_fire) {
-    packetResponseDone := B(0, 4 bits)
-    packetTlbExcp := B(0, 4 bits)
-    for (lane <- 0 until 4) {
-      packetResponseData(lane) := B(0, 32 bits)
-      packetTlbExcpNum(lane) := B(0, 16 bits)
-      packetPaddr(lane) := B(0, 32 bits)
-    }
-  } otherwise {
-    when(responseMatchesPacket) {
-      packetResponseDone(responseLane.asUInt) := True
-      packetResponseData(responseLane.asUInt) := mem_result
-    }
-    when(translationMatchesPacket) {
-      packetPaddr(translationLane.asUInt) := paddr
-      when(active_tlb_excp) {
-        packetTlbExcp(translationLane.asUInt) := True
-        packetTlbExcpNum(translationLane.asUInt) := dataTlbExceptionMask
-      }
-    }
-  }
-
   when(flush_sign) {
     data_rd_buff     := B(0, 32 bits)
     data_buff_enable := False
@@ -804,7 +609,7 @@ case class MemStage() extends Component {
     }
     // The normal hit/refill response falls through to MEM2 in this cycle.  Only
     // retain it when MEM2 is backpressured and cannot capture the result.
-    when(!packetMemoryMode && live_data_response && !data_buff_enable && !mem_to_mem2_ready) {
+    when(live_data_response && !data_buff_enable && !mem_to_mem2_ready) {
       data_rd_buff     := io.input.data_rdata
       data_buff_enable := True
     }
@@ -816,10 +621,6 @@ case class MemStage() extends Component {
     (mem_to_mem2_reg.io.output.wb_csr_idx === B"14'h11") && mem2_valid
   val mem2_flush = (mem_to_mem2_reg.io.output.wb_excp ||
     (mem_to_mem2_reg.io.output.wb_slot1_valid && mem_to_mem2_reg.io.output.wb_slot1_excp) ||
-    (mem_to_mem2_reg.io.output.packet.validMask(2) &&
-      mem_to_mem2_reg.io.output.packet.lanes(2).exception) ||
-    (mem_to_mem2_reg.io.output.packet.validMask(3) &&
-      mem_to_mem2_reg.io.output.packet.lanes(3).exception) ||
     mem_to_mem2_reg.io.output.wb_ertn || mem_to_mem2_reg.io.output.wb_csr_we ||
     ((mem_to_mem2_reg.io.output.wb_ll_w || mem_to_mem2_reg.io.output.wb_sc_w) &&
       !mem_to_mem2_reg.io.output.wb_excp) ||

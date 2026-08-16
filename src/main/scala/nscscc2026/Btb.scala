@@ -10,8 +10,6 @@ case class Btb() extends Component {
     val input = new Bundle {
       val fetch_pc = in Bits(32 bits)
       val fetch_pc1 = in Bits(32 bits)
-      val fetch_pc2 = in Bits(32 bits)
-      val fetch_pc3 = in Bits(32 bits)
       val fetch_en = in Bool()
       val operate_en = in Bool()
       val operate_pc = in Bits(32 bits)
@@ -36,14 +34,6 @@ case class Btb() extends Component {
       val taken1 = out Bool()
       val ret1_en = out Bool()
       val ret1_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
-      val ret2_pc = out Bits(32 bits)
-      val taken2 = out Bool()
-      val ret2_en = out Bool()
-      val ret2_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
-      val ret3_pc = out Bits(32 bits)
-      val taken3 = out Bool()
-      val ret3_en = out Bool()
-      val ret3_index = out Bits(CpuDefs.BTB_INDEX_WD bits)
     }
   }
 
@@ -82,14 +72,6 @@ case class Btb() extends Component {
     table.addAttribute("ram_style", "distributed")
     table
   }
-  // Positions 2/3 need a second read from each bank. Keep the training port
-  // shared by explicitly mirroring writes into this lookup replica.
-  val target_btb_wide = Array.tabulate(TARGET_BTB_BANKS, TARGET_BTB_WAYS) { (bank, way) =>
-    val table = Mem(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_SETS)
-    table.setName(s"target_btb_wide_${bank}_$way")
-    table.addAttribute("ram_style", "distributed")
-    table
-  }
   val target_btb_valid = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(
     Reg(Bits(TARGET_BTB_SETS bits)) init 0)
   // Each bit names the next victim way for its bank/set.
@@ -107,8 +89,6 @@ case class Btb() extends Component {
   }
   val tage_fetch0_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_fetch0_$level"))
   val tage_fetch1_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_fetch1_$level"))
-  val tage_fetch2_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_fetch2_$level"))
-  val tage_fetch3_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_fetch3_$level"))
   val tage_operate_tables = Array.tabulate(TAGE_LEVELS)(level => tageTable(s"tage_operate_$level"))
   val tageInitActive = Reg(Bool()) init True
   val tageInitAddress = Reg(UInt(TAGE_INDEX_BITS bits)) init 0
@@ -139,8 +119,6 @@ case class Btb() extends Component {
 
   val fetch_pc_r  = Reg(Bits(32 bits))
   val fetch_pc1_r = Reg(Bits(32 bits))
-  val fetch_pc2_r = Reg(Bits(32 bits))
-  val fetch_pc3_r = Reg(Bits(32 bits))
   val fetch_en_r  = Reg(Bool()) init False
 
   // Predictor training is intentionally one cycle behind branch resolution.
@@ -177,8 +155,6 @@ case class Btb() extends Component {
   // The PCs still feed TAGE and RAS lookup logic in addition to the target BTB.
   fetch_pc_r.addAttribute("max_fanout", "16")
   fetch_pc1_r.addAttribute("max_fanout", "16")
-  fetch_pc2_r.addAttribute("max_fanout", "16")
-  fetch_pc3_r.addAttribute("max_fanout", "16")
 
   val ras     = Vec(Reg(Bits(30 bits)), 8)
   val ras_ptr = Reg(Bits(4 bits)) init 0
@@ -192,17 +168,11 @@ case class Btb() extends Component {
 
   val ras_match_rd                 = Bits(16 bits)
   val ras_match1_rd                = Bits(16 bits)
-  val ras_match2_rd                = Bits(16 bits)
-  val ras_match3_rd                = Bits(16 bits)
 
   val btb_match                    = Bool()
   val ras_match                    = Bool()
   val btb_match1                   = Bool()
   val ras_match1                   = Bool()
-  val btb_match2                   = Bool()
-  val ras_match2                   = Bool()
-  val btb_match3                   = Bool()
-  val ras_match3                   = Bool()
 
   val btb_match_target             = Bits(30 bits)
   val btb_match_taken              = Bool()
@@ -212,14 +182,6 @@ case class Btb() extends Component {
   val btb_match1_taken             = Bool()
   val btb_match1_index             = Bits(CpuDefs.BTB_INDEX_WD bits)
   val ras_match1_index             = Bits(4 bits)
-  val btb_match2_target            = Bits(30 bits)
-  val btb_match2_taken             = Bool()
-  val btb_match2_index             = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val ras_match2_index             = Bits(4 bits)
-  val btb_match3_target            = Bits(30 bits)
-  val btb_match3_taken             = Bool()
-  val btb_match3_index             = Bits(CpuDefs.BTB_INDEX_WD bits)
-  val ras_match3_index             = Bits(4 bits)
 
   val ras_all_entry_valid          = Bool()
   val ras_select_one_invalid_entry = Bits(4 bits)
@@ -260,10 +222,7 @@ case class Btb() extends Component {
     for (level <- 0 until TAGE_LEVELS) {
       index(level) := tageIndex(pc, level)
       tag(level) := tageTagHash(pc, level)
-      val table = if (port == 0) tage_fetch0_tables(level)
-        else if (port == 1) tage_fetch1_tables(level)
-        else if (port == 2) tage_fetch2_tables(level)
-        else tage_fetch3_tables(level)
+      val table = if (port == 0) tage_fetch0_tables(level) else tage_fetch1_tables(level)
       entry(level) := table.readAsync(index(level).asUInt)
       hit(level) := !tageInitActive && entry(level)(TAGE_VALID_BIT) &&
         (entry(level)(TAGE_TAG_HIGH downto TAGE_TAG_LOW) === tag(level))
@@ -281,8 +240,6 @@ case class Btb() extends Component {
   when(io.input.fetch_en) {
     fetch_pc_r := io.input.fetch_pc
     fetch_pc1_r := io.input.fetch_pc1
-    fetch_pc2_r := io.input.fetch_pc2
-    fetch_pc3_r := io.input.fetch_pc3
   }
 
   ras_add_entry_index          := Mux(ras_all_entry_valid, fcsr(3 downto 0), ras_select_one_invalid_entry)
@@ -366,8 +323,6 @@ case class Btb() extends Component {
 
     tage_fetch0_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
     tage_fetch1_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
-    tage_fetch2_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
-    tage_fetch3_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
     tage_operate_tables(level).write(tableWriteAddress, tableWriteData, tableWriteEnable)
   }
 
@@ -396,8 +351,6 @@ case class Btb() extends Component {
     for (way <- 0 until TARGET_BTB_WAYS) {
       val waySelected = updateWay === (if (way == 0) False else True)
       target_btb(bank)(way).write(targetUpdateSet, targetUpdatePayload,
-        targetPayloadWrite && bankSelected && waySelected)
-      target_btb_wide(bank)(way).write(targetUpdateSet, targetUpdatePayload,
         targetPayloadWrite && bankSelected && waySelected)
 
       when(update_valid && !update_pop_ras && bankSelected && waySelected) {
@@ -443,28 +396,17 @@ case class Btb() extends Component {
   // needs only one asynchronous read port.
   val fetchTargetSet = fetch_pc_r(TARGET_BTB_TAG_LOW - 1 downto 3).asUInt
   val fetch1TargetSet = fetch_pc1_r(TARGET_BTB_TAG_LOW - 1 downto 3).asUInt
-  val fetch2TargetSet = fetch_pc2_r(TARGET_BTB_TAG_LOW - 1 downto 3).asUInt
-  val fetch3TargetSet = fetch_pc3_r(TARGET_BTB_TAG_LOW - 1 downto 3).asUInt
   val targetBankReadSet = Vec(UInt(TARGET_BTB_SET_BITS bits), TARGET_BTB_BANKS)
   targetBankReadSet(0) := Mux(fetch_pc_r(2), fetch1TargetSet, fetchTargetSet)
   targetBankReadSet(1) := Mux(fetch_pc_r(2), fetchTargetSet, fetch1TargetSet)
-  val targetWideBankReadSet = Vec(UInt(TARGET_BTB_SET_BITS bits), TARGET_BTB_BANKS)
-  targetWideBankReadSet(0) := Mux(fetch_pc2_r(2), fetch3TargetSet, fetch2TargetSet)
-  targetWideBankReadSet(1) := Mux(fetch_pc2_r(2), fetch2TargetSet, fetch3TargetSet)
 
   val targetBankPayload = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(
     Bits(TARGET_BTB_PAYLOAD_BITS bits))
   val targetBankValid = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(Bool())
-  val targetWideBankPayload = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(
-    Bits(TARGET_BTB_PAYLOAD_BITS bits))
-  val targetWideBankValid = Array.fill(TARGET_BTB_BANKS, TARGET_BTB_WAYS)(Bool())
   for (bank <- 0 until TARGET_BTB_BANKS) {
     for (way <- 0 until TARGET_BTB_WAYS) {
       targetBankPayload(bank)(way) := target_btb(bank)(way).readAsync(targetBankReadSet(bank))
       targetBankValid(bank)(way) := target_btb_valid(bank)(way)(targetBankReadSet(bank))
-      targetWideBankPayload(bank)(way) :=
-        target_btb_wide(bank)(way).readAsync(targetWideBankReadSet(bank))
-      targetWideBankValid(bank)(way) := target_btb_valid(bank)(way)(targetWideBankReadSet(bank))
     }
   }
 
@@ -472,10 +414,6 @@ case class Btb() extends Component {
   val fetch1TargetPayload = Vec(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_WAYS)
   val fetchTargetMatch = Bits(TARGET_BTB_WAYS bits)
   val fetch1TargetMatch = Bits(TARGET_BTB_WAYS bits)
-  val fetch2TargetPayload = Vec(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_WAYS)
-  val fetch3TargetPayload = Vec(Bits(TARGET_BTB_PAYLOAD_BITS bits), TARGET_BTB_WAYS)
-  val fetch2TargetMatch = Bits(TARGET_BTB_WAYS bits)
-  val fetch3TargetMatch = Bits(TARGET_BTB_WAYS bits)
   for (way <- 0 until TARGET_BTB_WAYS) {
     fetchTargetPayload(way) := Mux(fetch_pc_r(2),
       targetBankPayload(1)(way), targetBankPayload(0)(way))
@@ -491,74 +429,38 @@ case class Btb() extends Component {
     fetch1TargetMatch(way) := fetch_en_r && fetch1TargetValid &&
       (fetch1TargetPayload(way)(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
         fetch_pc1_r(31 downto TARGET_BTB_TAG_LOW))
-    fetch2TargetPayload(way) := Mux(fetch_pc2_r(2),
-      targetWideBankPayload(1)(way), targetWideBankPayload(0)(way))
-    fetch3TargetPayload(way) := Mux(fetch_pc3_r(2),
-      targetWideBankPayload(1)(way), targetWideBankPayload(0)(way))
-    val fetch2TargetValid = Mux(fetch_pc2_r(2),
-      targetWideBankValid(1)(way), targetWideBankValid(0)(way))
-    val fetch3TargetValid = Mux(fetch_pc3_r(2),
-      targetWideBankValid(1)(way), targetWideBankValid(0)(way))
-    fetch2TargetMatch(way) := fetch_en_r && fetch2TargetValid &&
-      (fetch2TargetPayload(way)(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
-        fetch_pc2_r(31 downto TARGET_BTB_TAG_LOW))
-    fetch3TargetMatch(way) := fetch_en_r && fetch3TargetValid &&
-      (fetch3TargetPayload(way)(TARGET_BTB_PAYLOAD_BITS - 1 downto 30) ===
-        fetch_pc3_r(31 downto TARGET_BTB_TAG_LOW))
   }
 
   btb_match := fetchTargetMatch.orR
   btb_match1 := fetch1TargetMatch.orR
-  btb_match2 := fetch2TargetMatch.orR
-  btb_match3 := fetch3TargetMatch.orR
   val btbMatchWay = Tools.encode(fetchTargetMatch)
   val btbMatch1Way = Tools.encode(fetch1TargetMatch)
-  val btbMatch2Way = Tools.encode(fetch2TargetMatch)
-  val btbMatch3Way = Tools.encode(fetch3TargetMatch)
   btb_match_target := (0 until TARGET_BTB_WAYS)
     .map(way => Mux(fetchTargetMatch(way), fetchTargetPayload(way)(29 downto 0), B(0, 30 bits)))
     .reduce(_ | _)
   btb_match1_target := (0 until TARGET_BTB_WAYS)
     .map(way => Mux(fetch1TargetMatch(way), fetch1TargetPayload(way)(29 downto 0), B(0, 30 bits)))
     .reduce(_ | _)
-  btb_match2_target := (0 until TARGET_BTB_WAYS)
-    .map(way => Mux(fetch2TargetMatch(way), fetch2TargetPayload(way)(29 downto 0), B(0, 30 bits)))
-    .reduce(_ | _)
-  btb_match3_target := (0 until TARGET_BTB_WAYS)
-    .map(way => Mux(fetch3TargetMatch(way), fetch3TargetPayload(way)(29 downto 0), B(0, 30 bits)))
-    .reduce(_ | _)
   btb_match_index := btbMatchWay ## fetch_pc_r(2) ##
     fetch_pc_r(TARGET_BTB_TAG_LOW - 1 downto 3)
   btb_match1_index := btbMatch1Way ## fetch_pc1_r(2) ##
     fetch_pc1_r(TARGET_BTB_TAG_LOW - 1 downto 3)
-  btb_match2_index := btbMatch2Way ## fetch_pc2_r(2) ##
-    fetch_pc2_r(TARGET_BTB_TAG_LOW - 1 downto 3)
-  btb_match3_index := btbMatch3Way ## fetch_pc3_r(2) ##
-    fetch_pc3_r(TARGET_BTB_TAG_LOW - 1 downto 3)
 
   // JIRL/RAS lookup remains a small 16-entry CAM.
   for (i <- 0 until 16) {
     ras_match_rd(i) := fetch_en_r && ((fetch_pc_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
     ras_match1_rd(i) := fetch_en_r && ((fetch_pc1_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
-    ras_match2_rd(i) := fetch_en_r && ((fetch_pc2_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
-    ras_match3_rd(i) := fetch_en_r && ((fetch_pc3_r(31 downto 2) === ras_pc(i)) && ras_valid(i))
   }
   ras_match := ras_match_rd.orR && !ras_empty
   ras_match1 := ras_match1_rd.orR && !ras_empty
-  ras_match2 := ras_match2_rd.orR && !ras_empty
-  ras_match3 := ras_match3_rd.orR && !ras_empty
 
   ras_top := ras((ras_ptr.asUInt - 1).resize(3 bits)) // ras modify may before inst fetch
 
   ras_match_index := Tools.encode(ras_match_rd)
   ras_match1_index := Tools.encode(ras_match1_rd)
-  ras_match2_index := Tools.encode(ras_match2_rd)
-  ras_match3_index := Tools.encode(ras_match3_rd)
 
   btb_match_taken := tagePredict(fetch_pc_r, 0)
   btb_match1_taken := tagePredict(fetch_pc1_r, 1)
-  btb_match2_taken := tagePredict(fetch_pc2_r, 2)
-  btb_match3_taken := tagePredict(fetch_pc3_r, 3)
 
   io.output.ret_pc := (Mux(ras_match, ras_top ## B"2'b00", B(0, 32 bits)) |
                 Mux(btb_match, btb_match_target ## B"2'b00", B(0, 32 bits)))
@@ -573,20 +475,6 @@ case class Btb() extends Component {
   io.output.taken1 := (btb_match1 && btb_match1_taken) || ras_match1
   io.output.ret1_index := Mux(btb_match1, btb_match1_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
                   Mux(ras_match1, B(0, (CpuDefs.BTB_INDEX_WD - 4) bits) ## ras_match1_index,
-                    B(0, CpuDefs.BTB_INDEX_WD bits))
-  io.output.ret2_pc := (Mux(ras_match2, ras_top ## B"2'b00", B(0, 32 bits)) |
-                Mux(btb_match2, btb_match2_target ## B"2'b00", B(0, 32 bits)))
-  io.output.ret2_en := btb_match2 || ras_match2
-  io.output.taken2 := (btb_match2 && btb_match2_taken) || ras_match2
-  io.output.ret2_index := Mux(btb_match2, btb_match2_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
-                  Mux(ras_match2, B(0, (CpuDefs.BTB_INDEX_WD - 4) bits) ## ras_match2_index,
-                    B(0, CpuDefs.BTB_INDEX_WD bits))
-  io.output.ret3_pc := (Mux(ras_match3, ras_top ## B"2'b00", B(0, 32 bits)) |
-                Mux(btb_match3, btb_match3_target ## B"2'b00", B(0, 32 bits)))
-  io.output.ret3_en := btb_match3 || ras_match3
-  io.output.taken3 := (btb_match3 && btb_match3_taken) || ras_match3
-  io.output.ret3_index := Mux(btb_match3, btb_match3_index, B(0, CpuDefs.BTB_INDEX_WD bits)) |
-                  Mux(ras_match3, B(0, (CpuDefs.BTB_INDEX_WD - 4) bits) ## ras_match3_index,
                     B(0, CpuDefs.BTB_INDEX_WD bits))
 
   ras_full  := ras_ptr(3)

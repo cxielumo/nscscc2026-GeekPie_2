@@ -26,20 +26,6 @@ case class IdStage() extends Component {
       val id1_excp = in Bool ()
       val id1_inst = in Bits (32 bits)
       val id1_pc = in Bits (32 bits)
-      val id_slot2_valid = in Bool ()
-      val id2_inst = in Bits (32 bits)
-      val id2_pc = in Bits (32 bits)
-      val id2_btb_target = in Bits (32 bits)
-      val id2_btb_index = in Bits (CpuDefs.BTB_INDEX_WD bits)
-      val id2_btb_taken = in Bool ()
-      val id2_btb_en = in Bool ()
-      val id_slot3_valid = in Bool ()
-      val id3_inst = in Bits (32 bits)
-      val id3_pc = in Bits (32 bits)
-      val id3_btb_target = in Bits (32 bits)
-      val id3_btb_index = in Bits (CpuDefs.BTB_INDEX_WD bits)
-      val id3_btb_taken = in Bool ()
-      val id3_btb_en = in Bool ()
       val exe_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val mem_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val exe_slot1_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
@@ -47,12 +33,6 @@ case class IdStage() extends Component {
       val mem_slot1_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem2_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val mem2_slot1_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val exe_group_b2_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
-      val exe_group_b3_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
-      val mem_group_b2_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val mem_group_b3_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val mem2_group_b2_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
-      val mem2_group_b3_to_id_forward_bus = in Bits (CpuDefs.MEM_TO_ID_FORWARD_BUS bits)
       val exe_slot2_to_id_forward_bus = in Bits (CpuDefs.EXE_TO_ID_FORWARD_BUS bits)
       val exe_slot2_to_rf_bus = in Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
       val exe_slot2_busy = in Bool ()
@@ -81,12 +61,9 @@ case class IdStage() extends Component {
       val reg_num = in Bits (5 bits)
       val wb_to_rf_bus = in Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
       val wb_to_rf_bus2 = in Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
-      val wb_to_rf_bus3 = in Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
-      val wb_to_rf_bus4 = in Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
     }
 
     val output = new Bundle {
-      val packet = out(IssuePacket4())
       val if_to_id_ready = out Bool ()
       val id_to_exe_valid = out Bool ()
       val exe_btb_target = out Bits (32 bits)
@@ -191,12 +168,6 @@ case class IdStage() extends Component {
   val id1_excp        = if_to_id_reg.io.output.id1_excp
   val id1_inst        = if_to_id_reg.io.output.id1_inst
   val id1_pc          = if_to_id_reg.io.output.id1_pc
-  val id_slot2_valid  = if_to_id_reg.io.output.id_slot2_valid
-  val id2_inst        = if_to_id_reg.io.output.id2_inst
-  val id2_pc          = if_to_id_reg.io.output.id2_pc
-  val id_slot3_valid  = if_to_id_reg.io.output.id_slot3_valid
-  val id3_inst        = if_to_id_reg.io.output.id3_inst
-  val id3_pc          = if_to_id_reg.io.output.id3_pc
 
   val rf_we    = io.input.wb_to_rf_bus(37)
   val rf_waddr = io.input.wb_to_rf_bus(36 downto 32)
@@ -204,12 +175,9 @@ case class IdStage() extends Component {
   val rf_we2    = io.input.wb_to_rf_bus2(37)
   val rf_waddr2 = io.input.wb_to_rf_bus2(36 downto 32)
   val rf_wdata2 = io.input.wb_to_rf_bus2(31 downto 0)
-  val rf_we3    = io.input.wb_to_rf_bus3(37)
-  val rf_waddr3 = io.input.wb_to_rf_bus3(36 downto 32)
-  val rf_wdata3 = io.input.wb_to_rf_bus3(31 downto 0)
-  val rf_we4    = io.input.wb_to_rf_bus4(37)
-  val rf_waddr4 = io.input.wb_to_rf_bus4(36 downto 32)
-  val rf_wdata4 = io.input.wb_to_rf_bus4(31 downto 0)
+  val rf_we3    = io.input.exe_slot2_to_rf_bus(37)
+  val rf_waddr3 = io.input.exe_slot2_to_rf_bus(36 downto 32)
+  val rf_wdata3 = io.input.exe_slot2_to_rf_bus(31 downto 0)
 
   // instruction fields
   val op_31_26 = id_inst(31 downto 26)
@@ -829,47 +797,7 @@ case class IdStage() extends Component {
   u_regfile.io.input.we3    := rf_we3
   u_regfile.io.input.waddr3 := rf_waddr3
   u_regfile.io.input.wdata3 := rf_wdata3
-  u_regfile.io.input.we4    := rf_we4
-  u_regfile.io.input.waddr4 := rf_waddr4
-  u_regfile.io.input.wdata4 := rf_wdata4
   io.output.rf_to_diff := u_regfile.io.output.rf_o
-
-  // Group B owns only instruction positions 3 and 4. A replicated register
-  // array supplies four extra read ports while all architectural writes are
-  // broadcast to keep both copies coherent.
-  val groupBDecoder2 = GroupBDecoder()
-  val groupBDecoder3 = GroupBDecoder()
-  val groupBRegfile = RegFile()
-  groupBRegfile.io.input.raddr1 := groupBDecoder2.io.output.rjAddr
-  groupBRegfile.io.input.raddr2 := groupBDecoder2.io.output.rkdAddr
-  groupBRegfile.io.input.raddr3 := groupBDecoder3.io.output.rjAddr
-  groupBRegfile.io.input.raddr4 := groupBDecoder3.io.output.rkdAddr
-  groupBRegfile.io.input.we := rf_we
-  groupBRegfile.io.input.waddr := rf_waddr
-  groupBRegfile.io.input.wdata := rf_wdata
-  groupBRegfile.io.input.we2 := rf_we2
-  groupBRegfile.io.input.waddr2 := rf_waddr2
-  groupBRegfile.io.input.wdata2 := rf_wdata2
-  groupBRegfile.io.input.we3 := rf_we3
-  groupBRegfile.io.input.waddr3 := rf_waddr3
-  groupBRegfile.io.input.wdata3 := rf_wdata3
-  groupBRegfile.io.input.we4 := rf_we4
-  groupBRegfile.io.input.waddr4 := rf_waddr4
-  groupBRegfile.io.input.wdata4 := rf_wdata4
-  val groupB2RjValue = Bits(32 bits)
-  val groupB2RkdValue = Bits(32 bits)
-  val groupB3RjValue = Bits(32 bits)
-  val groupB3RkdValue = Bits(32 bits)
-  groupBDecoder2.io.input.valid := id_slot2_valid
-  groupBDecoder2.io.input.inst := id2_inst
-  groupBDecoder2.io.input.pc := id2_pc
-  groupBDecoder2.io.input.rjValue := groupB2RjValue
-  groupBDecoder2.io.input.rkdValue := groupB2RkdValue
-  groupBDecoder3.io.input.valid := id_slot3_valid
-  groupBDecoder3.io.input.inst := id3_inst
-  groupBDecoder3.io.input.pc := id3_pc
-  groupBDecoder3.io.input.rjValue := groupB3RjValue
-  groupBDecoder3.io.input.rkdValue := groupB3RkdValue
 
   val exe_dep_need_stall = io.input.exe_to_id_forward_bus(38)
   val exe_forward_enable = io.input.exe_to_id_forward_bus(37)
@@ -906,47 +834,10 @@ case class IdStage() extends Component {
   val exe2_forward_reg    = io.input.exe_slot2_to_id_forward_bus(36 downto 32)
   val exe2_forward_data   = io.input.exe_slot2_to_id_forward_bus(31 downto 0)
 
-  private def pipelineForward(addr: Bits, need: Bool, raw: Bits): Bits = {
-    val buses = Seq(
-      io.input.exe_to_id_forward_bus,
-      io.input.exe_slot1_to_id_forward_bus,
-      io.input.exe_slot2_to_id_forward_bus,
-      io.input.exe_group_b2_to_id_forward_bus,
-      io.input.exe_group_b3_to_id_forward_bus,
-      io.input.mem_to_id_forward_bus,
-      io.input.mem_slot1_to_id_forward_bus,
-      io.input.mem_group_b2_to_id_forward_bus,
-      io.input.mem_group_b3_to_id_forward_bus,
-      io.input.mem2_to_id_forward_bus,
-      io.input.mem2_slot1_to_id_forward_bus,
-      io.input.mem2_group_b2_to_id_forward_bus,
-      io.input.mem2_group_b3_to_id_forward_bus)
-    buses.foldRight(False ## raw) { (bus, next) =>
-      Mux(need && bus(37) && (addr === bus(36 downto 32)),
-        bus(38) ## bus(31 downto 0), next)
-    }
-  }
-
-  val groupB2RjForward = pipelineForward(groupBDecoder2.io.output.rjAddr,
-    groupBDecoder2.io.output.needRj, groupBRegfile.io.output.rdata1)
-  val groupB2RkdForward = pipelineForward(groupBDecoder2.io.output.rkdAddr,
-    groupBDecoder2.io.output.needRkd, groupBRegfile.io.output.rdata2)
-  val groupB3RjForward = pipelineForward(groupBDecoder3.io.output.rjAddr,
-    groupBDecoder3.io.output.needRj, groupBRegfile.io.output.rdata3)
-  val groupB3RkdForward = pipelineForward(groupBDecoder3.io.output.rkdAddr,
-    groupBDecoder3.io.output.needRkd, groupBRegfile.io.output.rdata4)
-  groupB2RjValue := groupB2RjForward(31 downto 0)
-  groupB2RkdValue := groupB2RkdForward(31 downto 0)
-  groupB3RjValue := groupB3RjForward(31 downto 0)
-  groupB3RkdValue := groupB3RkdForward(31 downto 0)
-  val groupB2ForwardStall = groupB2RjForward(32) || groupB2RkdForward(32)
-  val groupB3ForwardStall = groupB3RjForward(32) || groupB3RkdForward(32)
-
   // Queue entries behind the EXE head have not produced forwarding data yet.
-  // Track all four destinations in each queued group and hold only instructions
+  // Track both destinations in each queued group and hold only instructions
   // that actually read one of those registers.
-  val queuedDs0RawHazards = (0 until (CpuDefs.ID_TO_EXE_DEPTH - 1) *
-    CpuDefs.ISSUE_LANES).map { record =>
+  val queuedDs0RawHazards = (0 until (CpuDefs.ID_TO_EXE_DEPTH - 1) * 2).map { record =>
     val base = record * 6
     val writeValid = io.input.id_to_exe_pending_writes(base + 5)
     val writeReg = io.input.id_to_exe_pending_writes(base + 4 downto base)
@@ -954,8 +845,7 @@ case class IdStage() extends Component {
       ((inst_need_rj && (rf_raddr1 === writeReg)) ||
        (inst_need_rkd && (rf_raddr2 === writeReg)))
   }
-  val queuedDs1RawHazards = (0 until (CpuDefs.ID_TO_EXE_DEPTH - 1) *
-    CpuDefs.ISSUE_LANES).map { record =>
+  val queuedDs1RawHazards = (0 until (CpuDefs.ID_TO_EXE_DEPTH - 1) * 2).map { record =>
     val base = record * 6
     val writeValid = io.input.id_to_exe_pending_writes(base + 5)
     val writeReg = io.input.id_to_exe_pending_writes(base + 4 downto base)
@@ -965,17 +855,6 @@ case class IdStage() extends Component {
   }
   val queued_ds0_raw_stall = queuedDs0RawHazards.reduce(_ || _)
   val queued_ds1_raw_stall = queuedDs1RawHazards.reduce(_ || _)
-  def queuedGroupBRawStall(decoder: GroupBDecoder): Bool =
-    (0 until (CpuDefs.ID_TO_EXE_DEPTH - 1) * CpuDefs.ISSUE_LANES).map { record =>
-      val base = record * 6
-      val writeValid = io.input.id_to_exe_pending_writes(base + 5)
-      val writeReg = io.input.id_to_exe_pending_writes(base + 4 downto base)
-      writeValid &&
-        ((decoder.io.output.needRj && (decoder.io.output.rjAddr === writeReg)) ||
-          (decoder.io.output.needRkd && (decoder.io.output.rkdAddr === writeReg)))
-    }.reduce(_ || _)
-  val queuedGroupB2RawStall = queuedGroupBRawStall(groupBDecoder2)
-  val queuedGroupB3RawStall = queuedGroupBRawStall(groupBDecoder3)
 
   val br_need_reg_data = inst_beq ||
                          inst_bne ||
@@ -995,7 +874,23 @@ case class IdStage() extends Component {
   val rf1_mem2_slot1_hit = (rf_raddr1 === mem2_slot1_forward_reg) &&
     mem2_slot1_forward_enable && inst_need_rj
 
-  val rf1_forward_cat = pipelineForward(rf_raddr1, inst_need_rj, rf_rdata1)
+  val rf1_forward_cat =
+    Mux(rf1_exe_hit,
+        exe_dep_need_stall ## exe_forward_data,
+    Mux(rf1_exe1_hit,
+        exe1_dep_need_stall ## exe1_forward_data,
+    Mux(rf1_exe2_hit,
+        exe2_dep_need_stall ## exe2_forward_data,
+    Mux(rf1_mem_hit,
+        mem_dep_need_stall ## mem_forward_data,
+    Mux(rf1_mem1_hit,
+        mem1_dep_need_stall ## mem1_forward_data,
+    Mux(rf1_mem2_hit,
+        mem2_dep_need_stall ## mem2_forward_data,
+    Mux(rf1_mem2_slot1_hit,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata1))))
+    )))
   val rf1_forward_stall = rf1_forward_cat(32)
   val rj_value          = rf1_forward_cat(31 downto 0)
 
@@ -1005,15 +900,6 @@ case class IdStage() extends Component {
   val cpucfg_mem_forward_hazard = inst_cpucfg &&
     !rf1_exe_hit && !rf1_exe1_hit && !rf1_exe2_hit &&
     (rf1_mem_hit || rf1_mem1_hit)
-  val cpucfgGroupBForwardHazard = inst_cpucfg && Seq(
-    io.input.exe_group_b2_to_id_forward_bus,
-    io.input.exe_group_b3_to_id_forward_bus,
-    io.input.mem_group_b2_to_id_forward_bus,
-    io.input.mem_group_b3_to_id_forward_bus,
-    io.input.mem2_group_b2_to_id_forward_bus,
-    io.input.mem2_group_b3_to_id_forward_bus).map { bus =>
-      bus(37) && (rf_raddr1 === bus(36 downto 32))
-    }.reduce(_ || _)
   val cpucfg_rj_value =
     Mux(rf1_exe_hit, exe_forward_data,
     Mux(rf1_exe1_hit, exe1_forward_data,
@@ -1022,15 +908,61 @@ case class IdStage() extends Component {
     Mux(rf1_mem2_slot1_hit, mem2_slot1_forward_data,
         rf_rdata1)))))
 
-  val rf2_forward_cat = pipelineForward(rf_raddr2, inst_need_rkd, rf_rdata2)
+  val rf2_forward_cat =
+    Mux((rf_raddr2 === exe_forward_reg) && exe_forward_enable && inst_need_rkd,
+        exe_dep_need_stall ## exe_forward_data,
+    Mux((rf_raddr2 === exe1_forward_reg) && exe1_forward_enable && inst_need_rkd,
+        exe1_dep_need_stall ## exe1_forward_data,
+    Mux((rf_raddr2 === exe2_forward_reg) && exe2_forward_enable && inst_need_rkd,
+        exe2_dep_need_stall ## exe2_forward_data,
+    Mux((rf_raddr2 === mem_forward_reg) && mem_forward_enable && inst_need_rkd,
+        mem_dep_need_stall ## mem_forward_data,
+    Mux((rf_raddr2 === mem1_forward_reg) && mem1_forward_enable && inst_need_rkd,
+        mem1_dep_need_stall ## mem1_forward_data,
+    Mux((rf_raddr2 === mem2_forward_reg) && mem2_forward_enable && inst_need_rkd,
+        mem2_dep_need_stall ## mem2_forward_data,
+    Mux((rf_raddr2 === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && inst_need_rkd,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata2))))
+    )))
   val rf2_forward_stall = rf2_forward_cat(32)
   val rkd_value         = rf2_forward_cat(31 downto 0)
 
-  val rf3_forward_cat = pipelineForward(id1_rj, id1_need_rj, rf_rdata3)
+  val rf3_forward_cat =
+    Mux((id1_rj === exe_forward_reg) && exe_forward_enable && id1_need_rj,
+        exe_dep_need_stall ## exe_forward_data,
+    Mux((id1_rj === exe1_forward_reg) && exe1_forward_enable && id1_need_rj,
+        exe1_dep_need_stall ## exe1_forward_data,
+    Mux((id1_rj === exe2_forward_reg) && exe2_forward_enable && id1_need_rj,
+        exe2_dep_need_stall ## exe2_forward_data,
+    Mux((id1_rj === mem_forward_reg) && mem_forward_enable && id1_need_rj,
+        mem_dep_need_stall ## mem_forward_data,
+    Mux((id1_rj === mem1_forward_reg) && mem1_forward_enable && id1_need_rj,
+        mem1_dep_need_stall ## mem1_forward_data,
+    Mux((id1_rj === mem2_forward_reg) && mem2_forward_enable && id1_need_rj,
+        mem2_dep_need_stall ## mem2_forward_data,
+    Mux((id1_rj === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && id1_need_rj,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata3)))))))
   val rf3_forward_stall = rf3_forward_cat(32)
   val id1_rj_value      = rf3_forward_cat(31 downto 0)
 
-  val rf4_forward_cat = pipelineForward(id1_rkd_addr, id1_need_rkd, rf_rdata4)
+  val rf4_forward_cat =
+    Mux((id1_rkd_addr === exe_forward_reg) && exe_forward_enable && id1_need_rkd,
+        exe_dep_need_stall ## exe_forward_data,
+    Mux((id1_rkd_addr === exe1_forward_reg) && exe1_forward_enable && id1_need_rkd,
+        exe1_dep_need_stall ## exe1_forward_data,
+    Mux((id1_rkd_addr === exe2_forward_reg) && exe2_forward_enable && id1_need_rkd,
+        exe2_dep_need_stall ## exe2_forward_data,
+    Mux((id1_rkd_addr === mem_forward_reg) && mem_forward_enable && id1_need_rkd,
+        mem_dep_need_stall ## mem_forward_data,
+    Mux((id1_rkd_addr === mem1_forward_reg) && mem1_forward_enable && id1_need_rkd,
+        mem1_dep_need_stall ## mem1_forward_data,
+    Mux((id1_rkd_addr === mem2_forward_reg) && mem2_forward_enable && id1_need_rkd,
+        mem2_dep_need_stall ## mem2_forward_data,
+    Mux((id1_rkd_addr === mem2_slot1_forward_reg) && mem2_slot1_forward_enable && id1_need_rkd,
+        mem2_slot1_dep_need_stall ## mem2_slot1_forward_data,
+        False ## rf_rdata4)))))))
   val rf4_forward_stall = rf4_forward_cat(32)
   val id1_rk_value      = rf4_forward_cat(31 downto 0)
 
@@ -1250,7 +1182,6 @@ case class IdStage() extends Component {
   val lane1_issue_slot = Mux(move_ds1_alu_to_slot0,
     B(CpuDefs.ISSUE_SLOT0, CpuDefs.ISSUE_SLOT_WD bits), ds1_natural_slot)
   val assigned_slots_different = lane0_issue_slot =/= lane1_issue_slot
-  val dual_memory_slots_available = (load_op || store_op) && id1_mem_op
   val mem_then_branch = (load_op || store_op) && id1_br_inst
   val sequentialPair = id_slot1_valid &&
                        (id1_pc === (id_pc.asUInt + U(4, 32 bits)).asBits)
@@ -1263,222 +1194,26 @@ case class IdStage() extends Component {
                            !id1_waw_with_ds0 &&
                            ds0_issueable && ds1_issueable &&
                            !ds0_div_blocked && !ds1_div_blocked &&
-                             !rf3_forward_stall && !rf4_forward_stall &&
-                             !queued_ds1_raw_stall &&
-                             !slot2_ds1_waw_stall &&
-                           (assigned_slots_different || dual_memory_slots_available) &&
+                           !rf3_forward_stall && !rf4_forward_stall &&
+                           !queued_ds1_raw_stall &&
+                           !slot2_ds1_waw_stall &&
+                           assigned_slots_different &&
                            !mem_then_branch
 
-  val legacyPayloadReady = !(rf2_forward_stall || rf1_forward_stall ||
-                        queued_ds0_raw_stall ||
-                        cpucfg_mem_forward_hazard || cpucfgGroupBForwardHazard ||
-                        slot2_ds0_div_busy_stall || slot2_ds0_waw_stall ||
-                        tlb_inst_stall || ibar_stall || dbar_stall) || excp
-  val id_payload_ready = legacyPayloadReady
+  val id_payload_ready = !(rf2_forward_stall || rf1_forward_stall ||
+                       queued_ds0_raw_stall ||
+                       cpucfg_mem_forward_hazard ||
+                       slot2_ds0_div_busy_stall || slot2_ds0_waw_stall ||
+                       tlb_inst_stall || ibar_stall || dbar_stall) || excp
   // Branch flush is consumed by the ID -> EXE elastic buffer as a kill. Do
   // not feed it back into valid here: that creates a long EXE -> ID -> EXE
   // combinational path and the queue drops the younger instruction at the
   // clock edge instead.
   val id_to_exe_valid = id_valid && id_payload_ready
   val id_to_exe_fire = id_to_exe_valid && io.input.id_to_exe_ready
-  def groupBReads(decoder: GroupBDecoder, register: Bits): Bool =
-    (decoder.io.output.needRj && (decoder.io.output.rjAddr === register)) ||
-      (decoder.io.output.needRkd && (decoder.io.output.rkdAddr === register))
-  val lane0Writes = gr_we && (dest =/= B(0, 5 bits))
-  val lane1Writes = dualIssueCandidate && id1_gr_we && (id1_dest =/= B(0, 5 bits))
-  val lane2Writes = groupBDecoder2.io.output.lane.grWe &&
-    (groupBDecoder2.io.output.lane.dest =/= B(0, 5 bits))
-  val lane2EarlierHazard = (lane0Writes && (groupBReads(groupBDecoder2, dest) ||
-    (groupBDecoder2.io.output.lane.grWe && groupBDecoder2.io.output.lane.dest === dest))) ||
-    (lane1Writes && (groupBReads(groupBDecoder2, id1_dest) ||
-      (groupBDecoder2.io.output.lane.grWe && groupBDecoder2.io.output.lane.dest === id1_dest)))
-  val lane3EarlierHazard = (lane0Writes && (groupBReads(groupBDecoder3, dest) ||
-    (groupBDecoder3.io.output.lane.grWe && groupBDecoder3.io.output.lane.dest === dest))) ||
-    (lane1Writes && (groupBReads(groupBDecoder3, id1_dest) ||
-      (groupBDecoder3.io.output.lane.grWe && groupBDecoder3.io.output.lane.dest === id1_dest))) ||
-    (lane2Writes && (groupBReads(groupBDecoder3, groupBDecoder2.io.output.lane.dest) ||
-      (groupBDecoder3.io.output.lane.grWe &&
-        groupBDecoder3.io.output.lane.dest === groupBDecoder2.io.output.lane.dest)))
-
-  val scheduler4 = IssueScheduler4()
-  scheduler4.io.input.candidateValid(0) := id_to_exe_valid
-  scheduler4.io.input.candidateValid(1) := id_to_exe_valid && dualIssueCandidate
-  scheduler4.io.input.candidateValid(2) := id_to_exe_valid && id_slot2_valid &&
-    groupBDecoder2.io.output.supported &&
-    !groupB2ForwardStall && !queuedGroupB2RawStall && !lane2EarlierHazard
-  scheduler4.io.input.candidateValid(3) := id_to_exe_valid && id_slot3_valid &&
-    groupBDecoder3.io.output.supported &&
-    !groupB2ForwardStall && !groupB3ForwardStall &&
-    !queuedGroupB2RawStall && !queuedGroupB3RawStall &&
-    !lane2EarlierHazard && !lane3EarlierHazard
-  scheduler4.io.input.capability(0) := Tools.decode(lane0_issue_slot).resize(8)
-  // lane1 normally uses Group A. A memory lane may fall back to either Group
-  // B AGU so a lane0/lane1 memory pair can remain in one packet.
-  scheduler4.io.input.capability(1) := Mux(id1_mem_op,
-    B(0x91, 8 bits), Tools.decode(lane1_issue_slot).resize(8))
-  scheduler4.io.input.capability(2) := groupBDecoder2.io.output.lane.capability
-  scheduler4.io.input.capability(3) := groupBDecoder3.io.output.lane.capability
-  scheduler4.io.input.memory(0) := load_op || store_op
-  scheduler4.io.input.memory(1) := id1_mem_op
-  scheduler4.io.input.memory(2) := groupBDecoder2.io.output.lane.load ||
-    groupBDecoder2.io.output.lane.store
-  scheduler4.io.input.memory(3) := groupBDecoder3.io.output.lane.load ||
-    groupBDecoder3.io.output.lane.store
-  scheduler4.io.input.serializing := B(0, 4 bits)
-  scheduler4.io.input.serializing(0) := ds0_single_issue
-  scheduler4.io.input.branch := B(0, 4 bits)
-  scheduler4.io.input.branch(0) := br_inst
-  scheduler4.io.input.branch(1) := id1_br_inst
-  scheduler4.io.input.prefixStop := B(0, 4 bits)
-  // Preserve the legacy Group A behavior: a lane0 branch may carry its
-  // sequential lane1 successor and EXE cancels lane1 if the prediction was
-  // wrong. Stop after lane1 in either branch position so Group B never crosses
-  // an unresolved control-flow instruction.
-  scheduler4.io.input.prefixStop(1) := br_inst || id1_br_inst
-  scheduler4.io.input.slotReady := B(0xff, 8 bits)
-  scheduler4.io.input.groupAEnable := True
-  scheduler4.io.input.groupBEnable := True
-  val id_slot1_issue_valid = scheduler4.io.output.validMask(1)
-  val issueCount = UInt(3 bits)
-  issueCount := U(1, 3 bits)
-  when(scheduler4.io.output.validMask(3)) {
-    issueCount := U(4, 3 bits)
-  } elsewhen(scheduler4.io.output.validMask(2)) {
-    issueCount := U(3, 3 bits)
-  } elsewhen(scheduler4.io.output.validMask(1)) {
-    issueCount := U(2, 3 bits)
-  }
+  val id_slot1_issue_valid = id_to_exe_valid && dualIssueCandidate
 
   io.output.if_to_id_ready  := if_to_id_reg.io.output.if_to_id_ready
-
-  private def driveIssuePacket(): Unit = {
-  io.output.packet.validMask := scheduler4.io.output.validMask
-  io.output.packet.memMask := scheduler4.io.output.memMask
-  io.output.packet.memTxnId := B(0, 2 bits)
-  io.output.packet.memValid := scheduler4.io.output.memValid
-  io.output.packet.memLane := scheduler4.io.output.memLane
-  io.output.packet.branchLaneValid := scheduler4.io.output.branchLaneValid
-  io.output.packet.branchLane := scheduler4.io.output.branchLane
-  io.output.packet.lanes(0).valid := scheduler4.io.output.validMask(0)
-  io.output.packet.lanes(0).pc := id_pc
-  io.output.packet.lanes(0).inst := id_inst
-  io.output.packet.lanes(0).exception := id_excp
-  io.output.packet.lanes(0).exceptionNum := id_excp_num.resize(16)
-  io.output.packet.lanes(0).capability := Tools.decode(lane0_issue_slot).resize(8)
-  io.output.packet.lanes(0).issueSlot := scheduler4.io.output.issueSlot(0)
-  io.output.packet.lanes(0).issueSlotValid := scheduler4.io.output.validMask(0)
-  io.output.packet.lanes(0).aluOp := alu_op
-  io.output.packet.lanes(0).src1 := Mux(src1_is_pc, id_pc, rj_value)
-  io.output.packet.lanes(0).src2 := Mux(src2_is_imm, id_imm,
-    Mux(src2_is_4, B(4, 32 bits), rkd_value))
-  io.output.packet.lanes(0).rjValue := rj_value
-  io.output.packet.lanes(0).rkdValue := rkd_value
-  io.output.packet.lanes(0).mulOp := mul_div_op
-  io.output.packet.lanes(0).mulSign := mul_div_sign
-  io.output.packet.lanes(0).grWe := gr_we
-  io.output.packet.lanes(0).dest := dest
-  io.output.packet.lanes(0).result := B(0, 32 bits)
-  io.output.packet.lanes(0).mulResult := B(0, 64 bits)
-  io.output.packet.lanes(0).load := load_op
-  io.output.packet.lanes(0).store := store_op
-  io.output.packet.lanes(0).memSize := mem_size
-  io.output.packet.lanes(0).memSignExtended := mem_sign_exted
-  io.output.packet.lanes(0).instLdEn := B(0, 3 bits) ## inst_ld_w ## inst_ld_hu ##
-    inst_ld_h ## inst_ld_bu ## inst_ld_b
-  io.output.packet.lanes(0).instStEn := B(0, 5 bits) ## inst_st_w ## inst_st_h ## inst_st_b
-  io.output.packet.lanes(0).memAddr := (io.output.packet.lanes(0).src1.asUInt +
-    io.output.packet.lanes(0).src2.asUInt).asBits
-  io.output.packet.lanes(0).memData := rkd_value
-  io.output.packet.lanes(0).memPaddr := B(0, 32 bits)
-  io.output.packet.lanes(1).valid := scheduler4.io.output.validMask(1)
-  io.output.packet.lanes(1).pc := id1_pc
-  io.output.packet.lanes(1).inst := id1_inst
-  io.output.packet.lanes(1).exception := id1_excp
-  io.output.packet.lanes(1).exceptionNum := B(0, 16 bits)
-  io.output.packet.lanes(1).capability := Mux(id1_mem_op,
-    B(0x91, 8 bits), Tools.decode(lane1_issue_slot).resize(8))
-  io.output.packet.lanes(1).issueSlot := scheduler4.io.output.issueSlot(1)
-  io.output.packet.lanes(1).issueSlotValid := scheduler4.io.output.validMask(1)
-  io.output.packet.lanes(1).aluOp := id1_alu_op
-  io.output.packet.lanes(1).src1 := Mux(id1_src1_is_pc, id1_pc, id1_rj_value)
-  io.output.packet.lanes(1).src2 := Mux(id1_src2_is_imm, id1_imm,
-    Mux(id1_src2_is_4, B(4, 32 bits), id1_rk_value))
-  io.output.packet.lanes(1).rjValue := id1_rj_value
-  io.output.packet.lanes(1).rkdValue := id1_rk_value
-  io.output.packet.lanes(1).mulOp := id1_mul_op
-  io.output.packet.lanes(1).mulSign := id1_mul_sign
-  io.output.packet.lanes(1).grWe := id1_gr_we
-  io.output.packet.lanes(1).dest := id1_dest
-  io.output.packet.lanes(1).result := B(0, 32 bits)
-  io.output.packet.lanes(1).mulResult := B(0, 64 bits)
-  io.output.packet.lanes(1).load := id1_load_op
-  io.output.packet.lanes(1).store := id1_store_op
-  io.output.packet.lanes(1).memSize := id1_mem_size
-  io.output.packet.lanes(1).memSignExtended := id1_mem_sign_exted
-  io.output.packet.lanes(1).instLdEn := id1_inst_ld_en
-  io.output.packet.lanes(1).instStEn := id1_inst_st_en
-  io.output.packet.lanes(1).memAddr := (io.output.packet.lanes(1).src1.asUInt +
-    io.output.packet.lanes(1).src2.asUInt).asBits
-  io.output.packet.lanes(1).memData := id1_rk_value
-  io.output.packet.lanes(1).memPaddr := B(0, 32 bits)
-  io.output.packet.lanes(2).valid := scheduler4.io.output.validMask(2)
-  io.output.packet.lanes(2).pc := groupBDecoder2.io.output.lane.pc
-  io.output.packet.lanes(2).inst := groupBDecoder2.io.output.lane.inst
-  io.output.packet.lanes(2).exception := groupBDecoder2.io.output.lane.exception
-  io.output.packet.lanes(2).exceptionNum := groupBDecoder2.io.output.lane.exceptionNum
-  io.output.packet.lanes(2).capability := groupBDecoder2.io.output.lane.capability
-  io.output.packet.lanes(2).aluOp := groupBDecoder2.io.output.lane.aluOp
-  io.output.packet.lanes(2).src1 := groupBDecoder2.io.output.lane.src1
-  io.output.packet.lanes(2).src2 := groupBDecoder2.io.output.lane.src2
-  io.output.packet.lanes(2).rjValue := groupBDecoder2.io.output.lane.rjValue
-  io.output.packet.lanes(2).rkdValue := groupBDecoder2.io.output.lane.rkdValue
-  io.output.packet.lanes(2).mulOp := groupBDecoder2.io.output.lane.mulOp
-  io.output.packet.lanes(2).mulSign := groupBDecoder2.io.output.lane.mulSign
-  io.output.packet.lanes(2).grWe := groupBDecoder2.io.output.lane.grWe
-  io.output.packet.lanes(2).dest := groupBDecoder2.io.output.lane.dest
-  io.output.packet.lanes(2).result := groupBDecoder2.io.output.lane.result
-  io.output.packet.lanes(2).mulResult := groupBDecoder2.io.output.lane.mulResult
-  io.output.packet.lanes(2).load := groupBDecoder2.io.output.lane.load
-  io.output.packet.lanes(2).store := groupBDecoder2.io.output.lane.store
-  io.output.packet.lanes(2).memSize := groupBDecoder2.io.output.lane.memSize
-  io.output.packet.lanes(2).memSignExtended := groupBDecoder2.io.output.lane.memSignExtended
-  io.output.packet.lanes(2).instLdEn := groupBDecoder2.io.output.lane.instLdEn
-  io.output.packet.lanes(2).instStEn := groupBDecoder2.io.output.lane.instStEn
-  io.output.packet.lanes(2).memAddr := groupBDecoder2.io.output.lane.memAddr
-  io.output.packet.lanes(2).memData := groupBDecoder2.io.output.lane.memData
-  io.output.packet.lanes(2).memPaddr := B(0, 32 bits)
-  io.output.packet.lanes(2).issueSlot := scheduler4.io.output.issueSlot(2)
-  io.output.packet.lanes(2).issueSlotValid := scheduler4.io.output.validMask(2)
-  io.output.packet.lanes(3).valid := scheduler4.io.output.validMask(3)
-  io.output.packet.lanes(3).pc := groupBDecoder3.io.output.lane.pc
-  io.output.packet.lanes(3).inst := groupBDecoder3.io.output.lane.inst
-  io.output.packet.lanes(3).exception := groupBDecoder3.io.output.lane.exception
-  io.output.packet.lanes(3).exceptionNum := groupBDecoder3.io.output.lane.exceptionNum
-  io.output.packet.lanes(3).capability := groupBDecoder3.io.output.lane.capability
-  io.output.packet.lanes(3).aluOp := groupBDecoder3.io.output.lane.aluOp
-  io.output.packet.lanes(3).src1 := groupBDecoder3.io.output.lane.src1
-  io.output.packet.lanes(3).src2 := groupBDecoder3.io.output.lane.src2
-  io.output.packet.lanes(3).rjValue := groupBDecoder3.io.output.lane.rjValue
-  io.output.packet.lanes(3).rkdValue := groupBDecoder3.io.output.lane.rkdValue
-  io.output.packet.lanes(3).mulOp := groupBDecoder3.io.output.lane.mulOp
-  io.output.packet.lanes(3).mulSign := groupBDecoder3.io.output.lane.mulSign
-  io.output.packet.lanes(3).grWe := groupBDecoder3.io.output.lane.grWe
-  io.output.packet.lanes(3).dest := groupBDecoder3.io.output.lane.dest
-  io.output.packet.lanes(3).result := groupBDecoder3.io.output.lane.result
-  io.output.packet.lanes(3).mulResult := groupBDecoder3.io.output.lane.mulResult
-  io.output.packet.lanes(3).load := groupBDecoder3.io.output.lane.load
-  io.output.packet.lanes(3).store := groupBDecoder3.io.output.lane.store
-  io.output.packet.lanes(3).memSize := groupBDecoder3.io.output.lane.memSize
-  io.output.packet.lanes(3).memSignExtended := groupBDecoder3.io.output.lane.memSignExtended
-  io.output.packet.lanes(3).instLdEn := groupBDecoder3.io.output.lane.instLdEn
-  io.output.packet.lanes(3).instStEn := groupBDecoder3.io.output.lane.instStEn
-  io.output.packet.lanes(3).memAddr := groupBDecoder3.io.output.lane.memAddr
-  io.output.packet.lanes(3).memData := groupBDecoder3.io.output.lane.memData
-  io.output.packet.lanes(3).memPaddr := B(0, 32 bits)
-  io.output.packet.lanes(3).issueSlot := scheduler4.io.output.issueSlot(3)
-  io.output.packet.lanes(3).issueSlotValid := scheduler4.io.output.validMask(3)
-  }
-  driveIssuePacket()
   io.output.id_to_exe_valid := id_to_exe_valid
   io.output.id_slot1_issue_valid := id_slot1_issue_valid
   io.output.exe_issue_slot       := lane0_issue_slot
@@ -1513,7 +1248,7 @@ case class IdStage() extends Component {
 
   if_to_id_reg.io.input.flush          := flush_sign
   if_to_id_reg.io.input.id_pop_count   := Mux(id_to_exe_fire,
-    issueCount, U(0, 3 bits))
+    Mux(id_slot1_issue_valid, U(2, 2 bits), U(1, 2 bits)), U(0, 2 bits))
   if_to_id_reg.io.input.if_to_id_valid := io.input.if_to_id_valid
   if_to_id_reg.io.input.id_slot1_valid := io.input.id_slot1_valid
   if_to_id_reg.io.input.id_btb_target  := io.input.id_btb_target
@@ -1531,20 +1266,6 @@ case class IdStage() extends Component {
   if_to_id_reg.io.input.id1_excp        := io.input.id1_excp
   if_to_id_reg.io.input.id1_inst        := io.input.id1_inst
   if_to_id_reg.io.input.id1_pc          := io.input.id1_pc
-  if_to_id_reg.io.input.id_slot2_valid  := io.input.id_slot2_valid
-  if_to_id_reg.io.input.id2_inst        := io.input.id2_inst
-  if_to_id_reg.io.input.id2_pc          := io.input.id2_pc
-  if_to_id_reg.io.input.id2_btb_target  := io.input.id2_btb_target
-  if_to_id_reg.io.input.id2_btb_index   := io.input.id2_btb_index
-  if_to_id_reg.io.input.id2_btb_taken   := io.input.id2_btb_taken
-  if_to_id_reg.io.input.id2_btb_en      := io.input.id2_btb_en
-  if_to_id_reg.io.input.id_slot3_valid  := io.input.id_slot3_valid
-  if_to_id_reg.io.input.id3_inst        := io.input.id3_inst
-  if_to_id_reg.io.input.id3_pc          := io.input.id3_pc
-  if_to_id_reg.io.input.id3_btb_target  := io.input.id3_btb_target
-  if_to_id_reg.io.input.id3_btb_index   := io.input.id3_btb_index
-  if_to_id_reg.io.input.id3_btb_taken   := io.input.id3_btb_taken
-  if_to_id_reg.io.input.id3_btb_en      := io.input.id3_btb_en
 
   // difftest
   // ll ldw ldhu ldh ldbu ldb

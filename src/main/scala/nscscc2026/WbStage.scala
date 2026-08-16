@@ -9,7 +9,6 @@ case class WbStage() extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val mem_to_wb_valid = in Bool ()
-      val wb_packet = in(IssuePacket4())
       val wb_csr_data = in Bits(32 bits)
       val wb_csr_rstat_en = in Bool()
       val wb_st_data = in Bits(32 bits)
@@ -67,12 +66,9 @@ case class WbStage() extends Component {
     }
 
     val output = new Bundle {
-      val packet = out(IssuePacket4())
       val mem_to_wb_ready = out Bool ()
       val wb_to_rf_bus = out Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
       val wb_to_rf_bus2 = out Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
-      val wb_to_rf_bus3 = out Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
-      val wb_to_rf_bus4 = out Bits (CpuDefs.WB_TO_RF_BUS_WD bits)
       val wb_to_id_valid = out Bool ()
       val csr_era = out Bits (32 bits)
       val csr_esubcode = out Bits (9 bits)
@@ -107,8 +103,6 @@ case class WbStage() extends Component {
       val invtlb_op = out Bits (5 bits)
       val real_valid = out Bool ()
       val real_valid2 = out Bool ()
-      val real_valid3 = out Bool ()
-      val real_valid4 = out Bool ()
       val debug_ws_valid = out Bool ()
       val debug_wb_pc = out Bits (32 bits)
       val debug_wb_rf_wen = out Bits (4 bits)
@@ -197,7 +191,6 @@ case class WbStage() extends Component {
   val wb_slot1_st_data = mem_to_wb_reg.io.output.wb_slot1_st_data
   val wb_slot1_ld_vaddr = mem_to_wb_reg.io.output.wb_slot1_ld_vaddr
   val wb_slot1_ld_paddr = mem_to_wb_reg.io.output.wb_slot1_ld_paddr
-  val wbPacket = mem_to_wb_reg.io.output.packet
 
   io.output.invtlb_vpn    := wb_invtlb_vpn
   io.output.invtlb_asid   := wb_invtlb_asid
@@ -218,22 +211,12 @@ case class WbStage() extends Component {
   val rf2_waddr = Bits(5 bits)
   val rf2_wdata = Bits(32 bits)
   io.output.wb_to_rf_bus2 := rf2_we.asBits ## rf2_waddr ## rf2_wdata
-  val rf3_we = Bool()
-  val rf3_waddr = Bits(5 bits)
-  val rf3_wdata = Bits(32 bits)
-  io.output.wb_to_rf_bus3 := rf3_we.asBits ## rf3_waddr ## rf3_wdata
-  val rf4_we = Bool()
-  val rf4_waddr = Bits(5 bits)
-  val rf4_wdata = Bits(32 bits)
-  io.output.wb_to_rf_bus4 := rf4_we.asBits ## rf4_waddr ## rf4_wdata
 
   wb_payload_ready := ~io.input.debug_break_point
   io.output.mem_to_wb_ready := !wb_valid || wb_payload_ready
-  io.output.packet := mem_to_wb_reg.io.output.packet
   val wb_commit = wb_valid && wb_payload_ready
 
   mem_to_wb_reg.io.input.flush          := flush_sign
-  mem_to_wb_reg.io.input.packet         := io.input.wb_packet
   mem_to_wb_reg.io.input.input_ready    := io.output.mem_to_wb_ready
   mem_to_wb_reg.io.input.input_valid    := io.input.mem_to_wb_valid
   mem_to_wb_reg.io.input.wb_csr_data := io.input.wb_csr_data
@@ -292,41 +275,20 @@ case class WbStage() extends Component {
 
   io.output.real_valid := wb_commit && !wb_excp
   io.output.real_valid2 := wb_commit && wb_slot1_valid && !wb_excp && !wb_slot1_excp
-  val packetLane2Excp = wbPacket.validMask(2) && wbPacket.lanes(2).exception
-  val packetLane3Excp = wbPacket.validMask(3) && wbPacket.lanes(3).exception
-  io.output.real_valid3 := wb_commit && wbPacket.validMask(2) && !wb_excp &&
-    !wb_slot1_excp && !packetLane2Excp
-  io.output.real_valid4 := wb_commit && wbPacket.validMask(3) && !wb_excp &&
-    !wb_slot1_excp && !packetLane2Excp && !packetLane3Excp
+
   rf_we    := wb_gr_we && io.output.real_valid
   rf_waddr := wb_dest
   rf_wdata := wb_final_result
   rf2_we    := wb_slot1_gr_we && io.output.real_valid2
   rf2_waddr := wb_slot1_dest
   rf2_wdata := wb_slot1_result
-  rf3_we := wbPacket.lanes(2).grWe && io.output.real_valid3
-  rf3_waddr := wbPacket.lanes(2).dest
-  rf3_wdata := wbPacket.lanes(2).result
-  rf4_we := wbPacket.lanes(3).grWe && io.output.real_valid4
-  rf4_waddr := wbPacket.lanes(3).dest
-  rf4_wdata := wbPacket.lanes(3).result
 
   val lane1_exception_selected = wb_valid && !wb_excp && wb_slot1_valid && wb_slot1_excp
-  val lane2_exception_selected = wb_valid && !wb_excp && !lane1_exception_selected && packetLane2Excp
-  val lane3_exception_selected = wb_valid && !wb_excp && !lane1_exception_selected &&
-    !packetLane2Excp && packetLane3Excp
-  val effective_excp_num = Mux(lane1_exception_selected, wb_slot1_excp_num,
-    Mux(lane2_exception_selected, wbPacket.lanes(2).exceptionNum,
-      Mux(lane3_exception_selected, wbPacket.lanes(3).exceptionNum, wb_excp_num)))
-  val effective_excp_pc = Mux(lane1_exception_selected, wb_slot1_pc,
-    Mux(lane2_exception_selected, wbPacket.lanes(2).pc,
-      Mux(lane3_exception_selected, wbPacket.lanes(3).pc, wb_pc)))
-  val effective_error_va = Mux(lane1_exception_selected, wb_slot1_error_va,
-    Mux(lane2_exception_selected, wbPacket.lanes(2).memAddr,
-      Mux(lane3_exception_selected, wbPacket.lanes(3).memAddr, wb_error_va)))
+  val effective_excp_num = Mux(lane1_exception_selected, wb_slot1_excp_num, wb_excp_num)
+  val effective_excp_pc = Mux(lane1_exception_selected, wb_slot1_pc, wb_pc)
+  val effective_error_va = Mux(lane1_exception_selected, wb_slot1_error_va, wb_error_va)
 
-  io.output.excp_flush    := wb_commit && (wb_excp || lane1_exception_selected ||
-    lane2_exception_selected || lane3_exception_selected)
+  io.output.excp_flush    := wb_commit && (wb_excp || lane1_exception_selected)
   io.output.ertn_flush    := wb_ertn & io.output.real_valid
   io.output.refetch_flush := (wb_csr_we || ((wb_ll_w || wb_sc_w) && !wb_excp) || wb_refetch) && wb_commit
   io.output.csr_era       := effective_excp_pc
@@ -429,41 +391,25 @@ case class WbStage() extends Component {
   io.output.wb_valid_diff        := io.output.real_valid
   io.output.wb_cnt_inst_diff     := wb_cnt_inst
   io.output.wb_timer_64_diff     := wb_timer_64
-  val diff_group_b_lane = wbPacket.lanes(wbPacket.memLane.asUInt)
-  val diff_group_b_real_valid = Mux(wbPacket.memLane === B(2, 2 bits),
-    io.output.real_valid3, io.output.real_valid4)
-  val diff_group_b_mem = wb_access_mem && wbPacket.memValid && wbPacket.memLane(1) &&
-    diff_group_b_real_valid
   val diff_slot1_mem = io.output.real_valid2 && wb_slot1_access_mem
   val diff_slot0_mem = io.output.real_valid && wb_access_mem
-  io.output.wb_mem_index_diff    := Mux(diff_group_b_mem,
-    B(0, 6 bits) ## wbPacket.memLane,
-    Mux(diff_slot1_mem, B(1, 8 bits), B(0, 8 bits)))
-  io.output.wb_inst_ld_en_diff   := Mux(diff_group_b_mem, diff_group_b_lane.instLdEn,
-    Mux(diff_slot1_mem, wb_slot1_inst_ld_en,
-      Mux(diff_slot0_mem, wb_inst_ld_en, B(0, 8 bits))))
-  io.output.wb_ld_paddr_diff     := Mux(diff_group_b_mem, wb_ld_paddr,
-    Mux(diff_slot1_mem, wb_slot1_ld_paddr,
-      Mux(diff_slot0_mem, wb_ld_paddr, B(0, 32 bits))))
-  io.output.wb_ld_vaddr_diff     := Mux(diff_group_b_mem, diff_group_b_lane.memAddr,
-    Mux(diff_slot1_mem, wb_slot1_ld_vaddr,
-      Mux(diff_slot0_mem, wb_ld_vaddr, B(0, 32 bits))))
-  io.output.wb_inst_st_en_diff   := Mux(diff_group_b_mem, diff_group_b_lane.instStEn,
-    Mux(diff_slot1_mem, wb_slot1_inst_st_en,
-      Mux(diff_slot0_mem, wb_inst_st_en, B(0, 8 bits))))
-  io.output.wb_st_paddr_diff     := Mux(diff_group_b_mem, wb_ld_paddr,
-    Mux(diff_slot1_mem, wb_slot1_ld_paddr,
-      Mux(diff_slot0_mem, wb_ld_paddr, B(0, 32 bits))))
-  io.output.wb_st_vaddr_diff     := Mux(diff_group_b_mem, diff_group_b_lane.memAddr,
-    Mux(diff_slot1_mem, wb_slot1_ld_vaddr,
-      Mux(diff_slot0_mem, wb_ld_vaddr, B(0, 32 bits))))
-  io.output.wb_st_data_diff      := Mux(diff_group_b_mem, wb_st_data,
-    Mux(diff_slot1_mem, wb_slot1_st_data,
-      Mux(diff_slot0_mem, wb_st_data, B(0, 32 bits))))
+  io.output.wb_mem_index_diff    := Mux(diff_slot1_mem, B(1, 8 bits), B(0, 8 bits))
+  io.output.wb_inst_ld_en_diff   := Mux(diff_slot1_mem, wb_slot1_inst_ld_en,
+                                         Mux(diff_slot0_mem, wb_inst_ld_en, B(0, 8 bits)))
+  io.output.wb_ld_paddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_paddr,
+                                         Mux(diff_slot0_mem, wb_ld_paddr, B(0, 32 bits)))
+  io.output.wb_ld_vaddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_vaddr,
+                                         Mux(diff_slot0_mem, wb_ld_vaddr, B(0, 32 bits)))
+  io.output.wb_inst_st_en_diff   := Mux(diff_slot1_mem, wb_slot1_inst_st_en,
+                                         Mux(diff_slot0_mem, wb_inst_st_en, B(0, 8 bits)))
+  io.output.wb_st_paddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_paddr,
+                                         Mux(diff_slot0_mem, wb_ld_paddr, B(0, 32 bits)))
+  io.output.wb_st_vaddr_diff     := Mux(diff_slot1_mem, wb_slot1_ld_vaddr,
+                                         Mux(diff_slot0_mem, wb_ld_vaddr, B(0, 32 bits)))
+  io.output.wb_st_data_diff      := Mux(diff_slot1_mem, wb_slot1_st_data,
+                                         Mux(diff_slot0_mem, wb_st_data, B(0, 32 bits)))
   io.output.wb_csr_rstat_en_diff := wb_csr_rstat_en
   io.output.wb_csr_data_diff     := wb_csr_data
   io.output.excp_pc_diff          := effective_excp_pc
-  io.output.excp_inst_diff        := Mux(lane1_exception_selected, wb_slot1_inst,
-    Mux(lane2_exception_selected, wbPacket.lanes(2).inst,
-      Mux(lane3_exception_selected, wbPacket.lanes(3).inst, wb_inst)))
+  io.output.excp_inst_diff        := Mux(lane1_exception_selected, wb_slot1_inst, wb_inst)
 }

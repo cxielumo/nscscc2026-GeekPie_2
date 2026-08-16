@@ -343,14 +343,14 @@ case class DCache() extends Component {
       requestBanks(bank).translationStored := True
     }
 
-    // Resolve fall-through translation in every lookup, regardless of hit.
-    // Hits may discard this old bank after the edge; misses retain it for the
-    // later replace/refill states without putting cache_hit on a payload CE.
-    when(main_state_is_lookup && !request_buffer_translation_stored && bankIsActive) {
-      requestBanks(bank).tag               := io.input.tag
-      requestBanks(bank).uncache           := io.input.uncache_en
-      requestBanks(bank).tlbCancel         := io.input.tlb_excp_cancel_req
-      requestBanks(bank).scCancel          := io.input.sc_cancel_req
+    // A miss retains the active bank beyond this lookup cycle. Capture the
+    // translated metadata before entering replace/refill; hits discard it.
+    when(main_state_is_lookup && !direct_accept_state && !cancel_req &&
+        !(request_buffer_preld && request_uncache_en) && !cache_hit && bankIsActive) {
+      requestBanks(bank).tag               := lookup_tag
+      requestBanks(bank).uncache           := request_uncache_en
+      requestBanks(bank).tlbCancel         := cancel_req && io.input.tlb_excp_cancel_req
+      requestBanks(bank).scCancel          := cancel_req && io.input.sc_cancel_req
       requestBanks(bank).translationStored := True
     }
   }

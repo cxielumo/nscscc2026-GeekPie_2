@@ -6,7 +6,6 @@ case class MemToWbReg() extends Component {
   val io = new Bundle {
     val input = new Bundle {
       val flush = in Bool()
-      val packet = in(IssuePacket4())
       val input_ready = in Bool()
       val input_valid = in Bool()
       val wb_csr_data = in Bits(32 bits)
@@ -65,7 +64,6 @@ case class MemToWbReg() extends Component {
     }
 
     val output = new Bundle {
-      val packet = out(IssuePacket4())
       val wb_valid = out Bool()
       val wb_csr_data = out Bits(32 bits)
       val wb_csr_rstat_en = out Bool()
@@ -124,7 +122,6 @@ case class MemToWbReg() extends Component {
   }
 
   val wb_valid = Reg(Bool()) init False
-  val wb_packet = Reg(IssuePacket4()).initZero()
   val wb_csr_data = Reg(Bits(32 bits)) init 0
   val wb_csr_rstat_en = Reg(Bool()) init False
   val wb_st_data = Reg(Bits(32 bits)) init 0
@@ -187,7 +184,6 @@ case class MemToWbReg() extends Component {
   }
 
   when(io.input.input_valid && io.input.input_ready) {
-    wb_packet := io.input.packet
     wb_csr_data := io.input.wb_csr_data
     wb_csr_rstat_en := io.input.wb_csr_rstat_en
     wb_st_data := io.input.wb_st_data
@@ -297,6 +293,4 @@ case class MemToWbReg() extends Component {
   io.output.wb_slot1_st_data := wb_slot1_st_data
   io.output.wb_slot1_ld_vaddr := wb_slot1_ld_vaddr
   io.output.wb_slot1_ld_paddr := wb_slot1_ld_paddr
-
-  io.output.packet := wb_packet
 }
